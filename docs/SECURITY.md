@@ -42,7 +42,7 @@ Out of scope: a malicious Twitch page already executing arbitrary JavaScript in 
 - **12/12 static security checks passed** with `node tests/security.test.mjs`.
 - `node tests/fork-watch.test.mjs` passed.
 - Remote [PR #3](https://github.com/0rpi/twitch-adblock-userscript/pull/3) checks passed after the Ubuntu pin: `test`, `lint`, `version` and the offline `smoke` job. This ran ESLint and Playwright/Chromium on GitHub Actions, not in the local sandbox.
-- The first remote smoke run failed at `npx playwright install --with-deps chromium`. The failure matched the documented Ubuntu 26.04 incompatibility of Playwright 1.56.1 after `ubuntu-latest` moved to that release. Browser jobs now explicitly use `ubuntu-24.04`; the rerun passed.
+- The first remote smoke run failed at `npx playwright install --with-deps chromium`. The failure matched the documented Ubuntu 26.04 incompatibility of Playwright 1.56.1 after `ubuntu-latest` moved to that release. At the time of this audit, browser jobs explicitly used `ubuntu-24.04`; the rerun passed. The temporary pin was later removed with Playwright 1.66.1, as noted in residual risk item 8.
 - The sandbox blocked every local `npm` command, including `npm run`. Local test scripts were therefore invoked directly with Node. No package installation was attempted.
 - npm manifest and lockfile are consistent: exact development-only versions, lockfile v3, registry.npmjs.org resolutions and integrity fields.
 - No obvious private key or access token was found. Twitch's web Client-ID and persisted-query hash are public identifiers, not secrets. GitHub Advanced Security secret scanning was unavailable because the repository does not have GHAS enabled.
@@ -63,7 +63,7 @@ Out of scope: a malicious Twitch page already executing arbitrary JavaScript in 
 5. **Cleanup is best effort**: recurring timers, fetch/Worker hooks, history hooks and our UI are restored where possible. Workers already created by Twitch keep their injected worker-side fetch logic until page reload. Console helper globals can remain. Reload the page for complete removal.
 6. **Signature-independent HLS alias**: origin + path matching assumes Twitch does not reuse the exact HTTPS origin and pathname for unrelated channels or tokens. A future CDN reuse could associate the wrong stream info. Exact signed URLs remain preferred; the alias only handles rotation.
 7. **Live issue #2 is not proven fixed**: removing the height override and restoring display state addresses relevant code paths, but the reported stream-over-chat layout needs reproduction on real Twitch.
-8. **Temporary Ubuntu runner pin**: browser jobs use `ubuntu-24.04` because Playwright 1.56.1 does not support Ubuntu 26.04. Upgrade Playwright deliberately and re-test before removing the pin; this is a compatibility workaround, not a permanent dependency fix.
+8. **Temporary Ubuntu runner pin, resolved after this audit**: the 38.1.0 audit used `ubuntu-24.04` because Playwright 1.56.1 did not support Ubuntu 26.04. Playwright 1.61.0 added that support; the current dependency update uses Playwright 1.66.1 and explicit `ubuntu-26.04` runners, with offline Chromium smoke coverage in CI.
 
 ## Remote actions still required
 
@@ -123,7 +123,7 @@ Le tableau anglais détaille les preuves associées à chaque correction.
 - **12/12 contrôles statiques de sécurité réussis** avec `node tests/security.test.mjs`.
 - `node tests/fork-watch.test.mjs` réussi. Checks de syntaxe Node réussis sur le userscript, les tests et le smoke test.
 - Les checks de la [PR #3](https://github.com/0rpi/twitch-adblock-userscript/pull/3) ont réussi après le pin Ubuntu : `test`, `lint`, `version` et `smoke` hors ligne. ESLint et Playwright/Chromium ont donc été exécutés sur GitHub Actions, pas dans le sandbox local.
-- Le premier run smoke distant a échoué à `npx playwright install --with-deps chromium`. L’erreur correspondait à l’incompatibilité documentée de Playwright 1.56.1 avec Ubuntu 26.04, nouvelle cible de `ubuntu-latest`. Les jobs navigateur utilisent maintenant explicitement `ubuntu-24.04` ; le run suivant a réussi.
+- Le premier run smoke distant a échoué à `npx playwright install --with-deps chromium`. L’erreur correspondait à l’incompatibilité documentée de Playwright 1.56.1 avec Ubuntu 26.04, nouvelle cible de `ubuntu-latest`. Au moment de cet audit, les jobs navigateur utilisaient explicitement `ubuntu-24.04` ; le run suivant a réussi. Le pin temporaire a ensuite été retiré avec Playwright 1.66.1, comme indiqué au risque résiduel 8.
 - Le sandbox bloque toute commande `npm` locale, y compris `npm run`. Les scripts de test ont donc été appelés directement avec Node. Aucune installation de paquet n’a été tentée.
 - Lockfile v3 cohérent : dépendances de développement exactes, registry npm et champs d’intégrité présents. Aucun secret privé évident trouvé. Le secret scanning GitHub Advanced Security est indisponible car GHAS n’est pas activé sur le repository.
 - ESLint et Playwright étaient indisponibles localement. Leurs checks distants ont réussi, mais ils ne remplacent ni une revue navigateur locale ni un test live Twitch.
@@ -140,7 +140,7 @@ Le tableau anglais détaille les preuves associées à chaque correction.
 5. **Cleanup best effort** : les workers Twitch déjà créés gardent leur fetch injecté jusqu’au rechargement. Des helpers console peuvent rester. Recharger la page pour une suppression complète.
 6. **Alias HLS origine + chemin** : il suppose que Twitch ne réutilise pas exactement cette paire pour des chaînes ou tokens différents. L’URL signée exacte reste prioritaire.
 7. **Issue #2 non prouvée corrigée** : la suppression du override de hauteur traite un chemin pertinent, mais le stream au-dessus du chat doit être reproduit sur le vrai Twitch.
-8. **Pin Ubuntu temporaire** : les jobs navigateur utilisent `ubuntu-24.04`, car Playwright 1.56.1 ne prend pas en charge Ubuntu 26.04. Mettre à jour Playwright délibérément et retester avant de retirer ce pin ; c’est un contournement de compatibilité, pas une correction permanente des dépendances.
+8. **Pin Ubuntu temporaire, résolu après cet audit** : l’audit 38.1.0 utilisait `ubuntu-24.04`, car Playwright 1.56.1 ne prenait pas en charge Ubuntu 26.04. Playwright 1.61.0 a ajouté ce support ; la mise à jour actuelle utilise Playwright 1.66.1 et des runners `ubuntu-26.04` explicites, avec couverture du smoke Chromium hors ligne en CI.
 
 ## Actions distantes requises, non effectuées
 
