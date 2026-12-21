@@ -2,7 +2,33 @@
 
 All notable changes to `twitch-adblock.user.js`. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the public `@version` (Violentmonkey/Tampermonkey auto-update). `ourTwitchAdSolutionsVersion = 24` is an internal vaft mutex, not a release number.
 
-Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section as `## [X.Y.Z] - YYYY-MM-DD`, `npm test`, commit, `git tag vX.Y.Z`, push the tag. `.github/workflows/release.yml` checks tag = `@version`, refuses an undated section or one that still contains `TODO`, and publishes this section as the GitHub Release notes.
+Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section as `## [X.Y.Z] - YYYY-MM-DD`, run `npm run test:security`, `npm run lint`, `npm run test:tooling` and `npm run smoke`, then commit and push `vX.Y.Z` through the protected release process. `.github/workflows/release.yml` checks tag = `@version`, repeats the offline gates, refuses an undated/TODO section or an existing release, and publishes this section with a SHA-256 checksum and provenance attestation. Required repository settings are listed in [docs/SECURITY.md](docs/SECURITY.md).
+
+## [38.1.0] - 2026-12-21
+
+Security and robustness patch based on `cf4174d6e935a541d373f4c1bf115591c3ff8912`. See [docs/SECURITY.md](docs/SECURITY.md) for the audit, evidence and residual risk.
+
+### Security
+
+- Restrict GQL inspection and the worker relay to the exact HTTPS `gql.twitch.tv/gql` endpoint. Reject userinfo, other hosts/ports, non-POST relay requests, unknown operations, unapproved headers, oversized bodies/responses and redirects. Native fetch stays inside the closure and is no longer exposed as `window.realFetch`.
+- Read and transform token bodies supplied as `Request` objects as well as strings and `URL` inputs. Capture credentials only for recognized `PlaybackAccessToken` operations, and apply the channel allowlist per operation in mixed batches.
+- Serialize every value interpolated into the worker blob as JSON, including quotes, backslashes, backticks and template-placeholders. Use null-prototype playlist caches so the valid login `__proto__` cannot alter an object prototype.
+- Match Twitch pages over HTTPS only. Auto-update now uses GitHub Releases instead of mutable `raw.githubusercontent.com/.../main`. The `latest` alias remains admin-controlled, as documented in the residual risk.
+- Add `vaftStatus({redact:true})` / `vaftStatusRedacted()` with an explicit field allowlist. The public bug template requires the redacted form and asks reporters to remove tokens and personal data.
+- Pin GitHub Actions by full commit SHA, disable persisted checkout credentials and npm lifecycle scripts in CI, add Dependabot, make offline tests and browser smoke tests release gates, and generate a checksum plus provenance attestation. The release job requires the `release` environment and never intentionally overwrites an existing release.
+
+### Fixed
+
+- Native page visibility is the default. The old page-wide visibility/focus spoof is opt-in only (`vaftLegacyVisibility=on`), and `vaftCleanup()` removes hooks and restores state where possible.
+- Allowlist changes reload a paused live player without forcing playback. `storage` events and cross-tab `clear()` no longer leave cached settings alive. Mute/volume restoration handles previously absent keys; Twitch's saved `video-quality` is never written.
+- Auto quality prefers the player API, uses conditional DOM waits instead of fixed 300 ms sleeps, and stops after three failed attempts until re-armed. Signed rendition URLs are recognized by HTTPS origin + path, response metadata is preserved, malformed attributes/resolutions are ignored, and pre-roll ad segments are not prefetched.
+- Standalone ad videos recover their prior display, mute and playback state. Display-ad lookup is less frequent, no longer forces player height, and its hooks are restorable.
+- Ad statistics include the final capped gap on navigation, expiry and worker termination. Web Locks serializes cross-tab read-modify-write updates when available; the older-browser fallback remains non-atomic.
+
+### Added
+
+- `npm run test:security`, static supply-chain regressions and dynamic tests for endpoint validation, relay limits, worker injection, `Request` bodies, prototype safety, signed playlists, response metadata, redacted diagnostics and storage synchronization.
+- [docs/SECURITY.md](docs/SECURITY.md), an updated bilingual [technical guide](docs/TECHNICAL.md), and explicit documentation of risks that cannot be fixed locally: Twitch webpack fragility, mutable `latest` release aliases, non-atomic fallback storage, best-effort cleanup and repository settings that only admins can apply.
 
 ## [38.0.0] - 2026-10-23
 

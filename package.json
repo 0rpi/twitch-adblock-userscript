@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node check.js",
+    "test:security": "node tests/security.test.mjs && node check.js",
     "test:tooling": "node tests/fork-watch.test.mjs",
     "lint": "eslint .",
     "smoke": "node tests/smoke.mjs",

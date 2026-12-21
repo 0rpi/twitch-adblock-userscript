@@ -8,7 +8,7 @@ Blocks Twitch ads in your browser: video ads, and the banners that shrink the st
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 2. Remove any other Twitch ad-blocking userscript first (vaft, TwitchAdSolutions, the uBlock Origin vaft scriptlet). Two copies get in each other's way.
-3. Open **[twitch-adblock.user.js](https://raw.githubusercontent.com/0rpi/twitch-adblock-userscript/main/twitch-adblock.user.js)** and confirm. Updates install automatically.
+3. Open **[twitch-adblock.user.js](https://github.com/0rpi/twitch-adblock-userscript/releases/latest/download/twitch-adblock.user.js)** and confirm. Updates install automatically.
 
 ## What it does
 
@@ -27,7 +27,7 @@ Click the **Ad block on** pill in the channel header, next to Follow. The panel 
 | **Support** switch (top) | Lets Twitch's ads play on this channel, so the streamer gets paid. The ♥ on the pill shows it. |
 | **Ads** tab | Ad breaks blocked, on this page and in total; the last ad blocked (channel, when, pre-roll or mid-roll, how long, what replaced it); how ads were replaced (ad-free copy at full quality, in 360p, or cut out with a black screen); banner ads state. Reset takes two clicks and also clears the Support tab amounts. |
 | **Support** tab | What the ads you watched gave and what the blocked ones would have paid; your supported channels, each with its estimate (the name opens the channel, × twice removes it); one ad vs one sub ([details](#what-the-streamer-gets)). |
-| **Quality** tab | Auto picks your target quality once per page and after each ad. Set Auto to Off to keep Twitch's own setting. Below: what is playing now, like Twitch's Video stats (quality, codec, bitrate, bandwidth, delay behind live, buffer, dropped frames, resolution), and the qualities this stream offers. |
+| **Quality** tab | Auto tries your target quality after page load and each ad, with at most three failed attempts before it stops. Set Auto to Off to keep Twitch's own setting. Below: what is playing now, like Twitch's Video stats (quality, codec, bitrate, bandwidth, delay behind live, buffer, dropped frames, resolution), and the qualities this stream offers. |
 
 The pill's dot is grey when idle, pulses purple while an ad is being blocked, and turns orange if the script detects it is not working.
 
@@ -47,12 +47,12 @@ So one sub is worth about 400 to 2,000 ads, or 70 to 350 hours of watching with 
 ## Problems
 
 - **Low quality or a black screen during an ad**: Twitch put the ad in every full-quality copy of the stream, so the script falls back to a 360p copy; if even that one has the ad, the screen stays black until the ad ends. This should be rare, and nothing needs changing.
-- **Ads still play, or the pill is orange**: another ad-blocking script or extension may be interfering, or Twitch changed something. [Open an issue](https://github.com/0rpi/twitch-adblock-userscript/issues) and paste the result of `vaftStatus()` from the browser console (F12).
+- **Ads still play, or the pill is orange**: another ad-blocking script or extension may be interfering, or Twitch changed something. [Open an issue](https://github.com/0rpi/twitch-adblock-userscript/issues) and paste `vaftStatus({redact:true})` from the browser console (F12). Never post the unredacted status, tokens or cookies.
 - **Where it works**: www.twitch.tv in a desktop browser. Settings are saved per site, so embedded Twitch players elsewhere have their own.
 
 Twitch changes its player often, so the script can break at any time. It is not affiliated with Twitch.
 
-How it works, console commands and development: [docs/TECHNICAL.md](docs/TECHNICAL.md). What changed: [CHANGELOG](CHANGELOG.md).
+How it works, console commands and development: [docs/TECHNICAL.md](docs/TECHNICAL.md). Security and privacy: [docs/SECURITY.md](docs/SECURITY.md). What changed: [CHANGELOG](CHANGELOG.md).
 
 ## Credits
 
@@ -68,7 +68,7 @@ Bloque les pubs Twitch dans ton navigateur : les pubs vidéo, et les bandeaux qu
 
 1. Installe [Tampermonkey](https://www.tampermonkey.net/) ou [Violentmonkey](https://violentmonkey.github.io/).
 2. Supprime d'abord tout autre userscript anti-pub Twitch (vaft, TwitchAdSolutions, le scriptlet vaft d'uBlock Origin). Deux copies se gênent.
-3. Ouvre **[twitch-adblock.user.js](https://raw.githubusercontent.com/0rpi/twitch-adblock-userscript/main/twitch-adblock.user.js)** et confirme. Les mises à jour s'installent toutes seules.
+3. Ouvre **[twitch-adblock.user.js](https://github.com/0rpi/twitch-adblock-userscript/releases/latest/download/twitch-adblock.user.js)** et confirme. Les mises à jour s'installent toutes seules.
 
 ### Ce qu'il fait
 
@@ -87,7 +87,7 @@ Clique sur la pastille **Anti-pub actif** dans l'en-tête de la chaîne, à côt
 | Interrupteur **Soutenir** (en haut) | Laisse passer les pubs Twitch sur cette chaîne, pour que le streamer soit payé. Le ♥ sur la pastille l'indique. |
 | Onglet **Pubs** | Coupures pub bloquées, sur la page et au total ; la dernière pub bloquée (chaîne, quand, pré-roll ou mid-roll, durée, ce qui l'a remplacée) ; comment les pubs ont été remplacées (copie sans pub en qualité max, en 360p, ou coupée avec écran noir) ; l'état des bandeaux pub. Réinitialiser demande deux clics et efface aussi les montants de l'onglet Soutien. |
 | Onglet **Soutien** | Ce qu'ont donné les pubs regardées et ce qu'auraient rapporté les pubs bloquées ; tes chaînes soutenues, chacune avec son estimation (le nom ouvre la chaîne, × deux fois la retire) ; une pub comparée à un sub ([détails](#ce-que-touche-le-streamer)). |
-| Onglet **Qualité** | Auto choisit ta qualité cible une fois par page et après chaque pub. Mets Auto sur Non pour garder le réglage de Twitch. En dessous : ce qui est en cours de lecture, comme dans les Statistiques vidéo de Twitch (qualité, codec, débit, bande passante, retard sur le direct, tampon, images perdues, résolution), et les qualités proposées par le stream. |
+| Onglet **Qualité** | Auto essaie ta qualité cible après le chargement et chaque pub, avec trois essais échoués maximum avant de s'arrêter. Mets Auto sur Non pour garder le réglage de Twitch. En dessous : ce qui est en cours de lecture, comme dans les Statistiques vidéo de Twitch (qualité, codec, débit, bande passante, retard sur le direct, tampon, images perdues, résolution), et les qualités proposées par le stream. |
 
 Le point de la pastille est gris au repos, violet qui pulse pendant qu'une pub est bloquée, et orange si le script détecte qu'il ne fonctionne pas.
 
@@ -107,12 +107,12 @@ Un sub vaut donc environ 400 à 2 000 pubs, soit 70 à 350 heures de visionnage 
 ### Problèmes
 
 - **Qualité basse ou écran noir pendant une pub** : Twitch a mis la pub dans toutes les copies en pleine qualité, le script passe alors sur une copie en 360p ; si celle-ci a aussi la pub, l'écran reste noir jusqu'à la fin de la pub. Ça devrait être rare, et il n'y a rien à régler.
-- **Les pubs passent, ou la pastille est orange** : un autre script ou une extension anti-pub interfère peut-être, ou Twitch a changé quelque chose. [Ouvre une issue](https://github.com/0rpi/twitch-adblock-userscript/issues) avec le résultat de `vaftStatus()` dans la console du navigateur (F12).
+- **Les pubs passent, ou la pastille est orange** : un autre script ou une extension anti-pub interfère peut-être, ou Twitch a changé quelque chose. [Ouvre une issue](https://github.com/0rpi/twitch-adblock-userscript/issues) avec le résultat de `vaftStatus({redact:true})` dans la console du navigateur (F12). Ne publie jamais le statut complet, les tokens ou les cookies.
 - **Où ça marche** : www.twitch.tv dans un navigateur d'ordinateur. Les réglages sont enregistrés par site : les lecteurs Twitch intégrés ailleurs ont les leurs.
 
 Twitch modifie souvent son lecteur, le script peut donc casser à tout moment. Il n'est pas affilié à Twitch.
 
-Fonctionnement, commandes console et développement : [docs/TECHNICAL.md](docs/TECHNICAL.md#francais). Nouveautés : [CHANGELOG](CHANGELOG.md).
+Fonctionnement, commandes console et développement : [docs/TECHNICAL.md](docs/TECHNICAL.md#francais). Sécurité et confidentialité : [docs/SECURITY.md](docs/SECURITY.md). Nouveautés : [CHANGELOG](CHANGELOG.md).
 
 ### Crédits
 

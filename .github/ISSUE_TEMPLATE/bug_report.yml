@@ -13,7 +13,7 @@ body:
     attributes:
       label: Script version
       description: "`@version` shown by your script manager (or `vaftStatus().version` in the console). FR : version du script."
-      placeholder: "38.0.0"
+      placeholder: "38.1.0"
     validations:
       required: true
   - type: input
@@ -53,11 +53,11 @@ body:
   - type: input
     id: channel
     attributes:
-      label: Channel
-      description: "Channel name (or URL) where it happens. FR : chaîne concernée."
+      label: Channel (optional)
+      description: "Channel name or URL if you are comfortable sharing it publicly. It is not required for a first triage. FR : chaîne concernée, facultative."
       placeholder: "https://www.twitch.tv/somechannel"
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: content
     attributes:
@@ -95,8 +95,8 @@ body:
   - type: textarea
     id: status
     attributes:
-      label: Output of vaftStatus()
-      description: "Open the console (F12 → Console) on the Twitch tab, run `vaftStatus()` (ideally during or right after the problem) and paste the result. FR : sortie de `vaftStatus()` dans la console."
+      label: Redacted vaftStatus output
+      description: "In the Twitch tab console (F12), run `vaftStatus({redact:true})` (or `vaftStatusRedacted()`) and paste that result only. It omits the allowlist, channel names, watch history and timestamps. Never paste `vaftStatus()` unredacted, tokens, cookies or Authorization headers. FR : utilisez uniquement la sortie expurgée."
       render: json
     validations:
       required: true
@@ -114,4 +114,6 @@ body:
         - label: I use the latest version from this repo (script manager → check for updates).
           required: true
         - label: Only one vaft copy is active (no other vaft userscript or uBO vaft scriptlet).
+          required: true
+        - label: I pasted only `vaftStatus({redact:true})` and removed tokens, cookies, headers and personal data.
           required: true
