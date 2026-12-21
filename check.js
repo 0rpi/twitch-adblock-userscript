@@ -141,16 +141,17 @@ test('metadata keeps auto-update and early page injection working', () => {
     // Renaming either makes script managers treat it as another script (no auto-update).
     assert.strictEqual(one('name'), 'Twitch Adblock Userscript');
     assert.strictEqual(one('namespace'), 'https://github.com/0rpi/twitch-adblock-userscript');
-    const raw = 'https://raw.githubusercontent.com/0rpi/twitch-adblock-userscript/main/twitch-adblock.user.js';
-    assert.strictEqual(one('updateURL'), raw);
-    assert.strictEqual(one('downloadURL'), raw);
+    const release = 'https://github.com/0rpi/twitch-adblock-userscript/releases/latest/download/twitch-adblock.user.js';
+    assert.strictEqual(one('updateURL'), release);
+    assert.strictEqual(one('downloadURL'), release);
     // vaft must run in the page, before Twitch creates its worker.
     assert.strictEqual(one('run-at'), 'document-start');
     assert.strictEqual(one('inject-into'), 'page');
     assert.strictEqual(one('grant'), 'none');
     const matches = meta.get('match') || [];
     // www + player (embeds) + m (mobile web, matched since 37.2.2: dropping it would silently unprotect users).
-    for (const page of ['*://www.twitch.tv/*', '*://m.twitch.tv/*', '*://player.twitch.tv/*']) assert(matches.includes(page), `@match ${page} missing`);
+    for (const page of ['https://www.twitch.tv/*', 'https://m.twitch.tv/*', 'https://player.twitch.tv/*']) assert(matches.includes(page), `@match ${page} missing`);
+    assert(matches.every((page) => page.startsWith('https://')), 'HTTP is never matched');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -442,7 +443,7 @@ function adStateHarness() {
         const recordLastAd = (lastAd) => lastAds.push(lastAd);
         const dispatchAdState = (channel) => dispatched.push(channel);
         const updateAdblockBanner = (data) => banners.push(data);
-        ${['adBlockMethod', 'updateAdBreakTracker', 'removeAdBreakSource', 'expireAdBreaks', 'trackAdState', 'lastAdBreakSweepAt', 'sweepAdBreaks', 'forgetAdStateSource'].map((name) => extract(name)).join('\n')}
+        ${['adBlockMethod', 'updateAdBreakTracker', 'removeAdBreakSource', 'expireAdBreaks', 'recordEndedAdBreak', 'trackAdState', 'lastAdBreakSweepAt', 'sweepAdBreaks', 'forgetAdStateSource'].map((name) => extract(name)).join('\n')}
         return { trackAdState, sweepAdBreaks, forgetAdStateSource, adBreakTracker, watchedAdTracker, recorded, watched, methods, lastAds, dispatched, banners, vaftRuntimeStatus };
     `)({ now: () => clock.t });
     h.clock = clock;
@@ -485,10 +486,12 @@ test('ad details: time per replacement method, last break blocked', () => {
     msg({ backupPlayerType: 'autoplay' }, true, 100000);
     assert.deepStrictEqual(plain(h.lastAds.at(-1)), { channel: 'a', at: 100000, seconds: 0, midroll: false, method: 'low' }, 'a new break starts fresh');
     const reported = h.lastAds.length;
-    msg({}, false, 200000);// no update for 100 s: the tracker drops that break
-    assert.strictEqual(h.lastAds.length, reported, 'a stale break is not reported again with a new date');
+    msg({}, false, 200000);// no update for 100 s: close the old break and count its final capped gap
+    assert.strictEqual(h.lastAds.length, reported + 1, 'the stale break is finalized once');
+    assert.deepStrictEqual(plain(h.lastAds.at(-1)), { channel: 'a', at: 200000, seconds: 10, midroll: false, method: 'low' });
+    assert.deepStrictEqual(h.recorded.at(-1), [0, 10]);
     msg({}, false, 202000);
-    assert.strictEqual(h.lastAds.length, reported, 'plain live playback reports nothing');
+    assert.strictEqual(h.lastAds.length, reported + 1, 'plain live playback reports nothing more');
 });
 
 test('playback info for the Quality tab: optional player calls, finite numbers only, <video> fallbacks', () => {
@@ -540,10 +543,11 @@ test('ads watched on allowlisted channels: counted per channel, never as blocked
     assert.deepStrictEqual(h.dispatched, [], 'the pill stays on "allowed"');
     h.watch(w, 'a', true, 40000);
     assert.deepStrictEqual(h.watched.at(-1), ['a', 1, 0], 'next ad: new break');
-    h.watch(w, 'b', false, 41000);// SPA navigation mid-ad: a's watched ad ends, no time added later
+    h.watch(w, 'b', false, 41000);// SPA navigation mid-ad: a's final one-second gap is counted once
     assert(!h.watchedAdTracker.has('a'));
+    assert.deepStrictEqual(h.watched.at(-1), ['a', 0, 1]);
     h.watch(w, 'a', false, 45000);
-    assert.deepStrictEqual(h.watched.at(-1), ['a', 1, 0]);
+    assert.deepStrictEqual(h.watched.at(-1), ['a', 0, 1], 'nothing added again on return');
     h.watch(w, 'b', true, 50000);
     h.forgetAdStateSource(w);// worker terminated mid-ad
     assert.strictEqual(h.watchedAdTracker.size, 0);
@@ -551,6 +555,7 @@ test('ads watched on allowlisted channels: counted per channel, never as blocked
     h.clock.t = 200000;
     h.sweepAdBreaks();
     assert.strictEqual(h.watchedAdTracker.size, 0, 'the sweep ends watched ads no message will close');
+    assert.deepStrictEqual(h.watched.at(-1), ['c', 0, 10], 'expiry keeps the final capped gap');
 });
 
 test('ad state: leaving a channel mid-ad (same worker) ends that break, no phantom time on return', () => {
@@ -937,6 +942,7 @@ function displayAdPage({ href, allowlist, modules, maxAttempts = 3, slowEvery = 
     const history = { calls: [], pushState(...a) { this.calls.push(a); }, replaceState(...a) { this.calls.push(a); } };
     const api = new Function('window', 'location', 'console', 'localStorage', 'history', 'initial', `'use strict';
         let AllowlistedChannels = initial;
+        let vaftCleanedUp = false;
         ${['normalizeAllowlist', 'isChannelAllowlisted', 'parseChannelPage', 'allowlistChannelOfPage', 'DISPLAY_AD_DECLINE_REASON', 'displayAds',
         ...DISPLAY_FNS, 'isDisplayAdDeclineOn', 'syncDisplayAds', 'getDisplayAdStatus', 'hookHistoryForDisplayAds'].map((name) => extract(name)).join('\n')}
         const DISPLAY_AD_MAX_ATTEMPTS = ${maxAttempts};
@@ -1037,12 +1043,12 @@ test('display ads: syncDisplayAds follows the channel on screen, mod view includ
     assert.strictEqual(startManager.declines.length, 0, 'never declined there, not even briefly');
 });
 
-test('display ads: documented timing (500 ms ticks for 2 min, then every 10 s)', () => {
+test('display ads: documented timing (1 s ticks for 2 min, then every 10 s)', () => {
     const constants = new Function(`${extract('DISPLAY_AD_MAX_ATTEMPTS')} ${extract('DISPLAY_AD_SLOW_EVERY')} return { DISPLAY_AD_MAX_ATTEMPTS, DISPLAY_AD_SLOW_EVERY };`)();
-    assert.match(coreSrc, /\n\s*setInterval\(syncDisplayAds, 500\);/);
-    assert.strictEqual(constants.DISPLAY_AD_MAX_ATTEMPTS * 500, 120000);
-    assert.strictEqual(constants.DISPLAY_AD_SLOW_EVERY * 500, 10000);
-    assert.match(coreSrc, /\n\s*hookHistoryForDisplayAds\(\);/, 'SPA navigation hook installed');
+    assert.match(coreSrc, /\n\s*displayAdIntervalId = setInterval\(syncDisplayAds, 1000\);/);
+    assert.strictEqual(constants.DISPLAY_AD_MAX_ATTEMPTS * 1000, 120000);
+    assert.strictEqual(constants.DISPLAY_AD_SLOW_EVERY * 1000, 10000);
+    assert.match(coreSrc, /\n\s*removeHistoryHooks = hookHistoryForDisplayAds\(\);/, 'SPA navigation hook installed and removable');
 });
 
 test('display ads: off switch, slow lookup after 2 min, one warning on www only', () => {
@@ -1099,8 +1105,15 @@ test('display ads: off switch, slow lookup after 2 min, one warning on www only'
 function fakeVideo(src) {
     const video = { currentSrc: src, dataset: {}, muted: false, paused: false, display: null };
     video.getAttribute = () => src;
+    video.ended = false;
     video.pause = () => { video.paused = true; };
-    video.style = { setProperty: (name, value) => { video.display = value; }, removeProperty: () => { video.display = null; } };
+    video.play = () => { video.paused = false; return Promise.resolve(); };
+    video.style = {
+        setProperty: (name, value) => { video.display = value; },
+        removeProperty: () => { video.display = null; },
+        getPropertyValue: () => video.display || '',
+        getPropertyPriority: () => '',
+    };
     return video;
 }
 function adVideoPage(allowlist, href = 'https://www.twitch.tv/somestreamer') {
@@ -1110,7 +1123,7 @@ function adVideoPage(allowlist, href = 'https://www.twitch.tv/somestreamer') {
     const hide = new Function('document', 'location', 'allowlist', `'use strict';
         const AllowlistedChannels = allowlist;
         const playerForMonitoringBuffering = null;
-        ${['isChannelAllowlisted', 'parseChannelPage', 'allowlistChannelOfPage', 'isStandaloneTwitchAdVideo', 'hideStandaloneTwitchVideoAds'].map((name) => extract(name)).join('\n')}
+        ${['isChannelAllowlisted', 'parseChannelPage', 'allowlistChannelOfPage', 'isStandaloneTwitchAdVideo', 'restoreStandaloneTwitchVideoAd', 'hideStandaloneTwitchVideoAds'].map((name) => extract(name)).join('\n')}
         return hideStandaloneTwitchVideoAds;
     `)(document, { hostname: u.hostname, pathname: u.pathname, search: u.search }, allowlist);
     return { hide, player: videos[0], ad: videos[1] };
@@ -1129,15 +1142,23 @@ test('standalone media-amazon ad videos: hidden + muted, but left to play on all
     elsewhere.hide();
     assert.strictEqual(elsewhere.ad.display, 'none', 'allowlist applies on that channel\'s pages only');
 
-    // Allowlisted after the ad video was hidden: the hide is undone (unmuted as before).
-    const later = adVideoPage([]);
+    // Allowlisted after the ad video was hidden: display, mute and playback are restored.
+    const laterAllowlist = [];
+    const later = adVideoPage(laterAllowlist);
     later.hide();
-    const page = adVideoPage(['somestreamer']);
-    page.ad.dataset = later.ad.dataset;
-    page.ad.display = later.ad.display;
-    page.ad.muted = true;
-    page.hide();
-    assert.deepStrictEqual([page.ad.display, page.ad.muted, page.ad.dataset.vaftAdHidden], [null, false, undefined]);
+    assert.deepStrictEqual([later.ad.display, later.ad.muted, later.ad.paused], ['none', true, true]);
+    laterAllowlist.push('somestreamer');
+    later.hide();
+    assert.deepStrictEqual([later.ad.display, later.ad.muted, later.ad.paused, later.ad.dataset.vaftAdHidden], [null, false, false, undefined]);
+
+    // A video the user had already paused is never resumed by the restore path.
+    const pausedAllowlist = [];
+    const paused = adVideoPage(pausedAllowlist);
+    paused.ad.pause();
+    paused.hide();
+    pausedAllowlist.push('somestreamer');
+    paused.hide();
+    assert.deepStrictEqual([paused.ad.display, paused.ad.muted, paused.ad.paused], [null, false, true]);
 });
 
 test('self-check verdict and native hidden check', () => {
@@ -1145,7 +1166,7 @@ test('self-check verdict and native hidden check', () => {
     assert.strictEqual(pure.vaftHealthProblem(30000, false, false), 'worker-not-hooked');
     assert.strictEqual(pure.vaftHealthProblem(30000, true, false), null, 'hooked, live not confirmed by the player');
     assert.strictEqual(pure.vaftHealthProblem(30000, true, true), 'no-worker-messages');
-    // document.hidden is spoofed to false for the player: vaft reads the captured native getter.
+    // Even if the legacy opt-in spoofs document.hidden, vaft reads the captured native getter.
     const doc = { realHidden: true };
     const getter = function () { return this.realHidden; };
     assert.strictEqual(core(doc, getter, null).isDocumentActuallyHidden(), true);
@@ -1203,7 +1224,7 @@ test('UI auto quality: "already fine" rule and menu option picking', () => {
     assert.strictEqual(ui.pickQualityOption(menu('Auto', '720p60 (Source)', '480p'), ui.PREF), null, 'nothing preferred: Twitch choice kept');
 });
 
-test('UI auto quality: go/no-go (Off, once per page, explicit target change forces one switch)', () => {
+test('UI auto quality: go/no-go (Off, bounded retries, explicit target change forces a switch)', () => {
     const go = (autoOn, done, readyState, height, pref, force) => ui.shouldSwitchQuality(autoOn, done, readyState, height, pref, force);
     assert.strictEqual(go(true, false, 4, 720, ui.PREF, false), true, 'below the order: switch');
     assert.strictEqual(go(true, false, 4, 1080, ui.PREF, false), false, 'default order, already 1080p: hands off');
@@ -1218,12 +1239,14 @@ test('UI auto quality: go/no-go (Off, once per page, explicit target change forc
     const loop = uiSrc.slice(uiSrc.indexOf('let busy = false;'));
     assert.match(loop, /const autoOn = isAutoQualityOn\(\);\s*if \(!autoOn\) return;/);
     assert.match(loop, /if \(!shouldSwitchQuality\(autoOn, done, v\.readyState, v\.videoHeight, pref, forceAttempt\)\) return;/);
-    assert.match(uiSrc, /if \(isAutoQualityOn\(\) && [^\n]*localStorage\.setItem\('video-quality'/, 'Source preset on load only with Auto on');
+    assert(!src.includes('lsKeyQuality') && !src.includes("localStorage.setItem('video-quality'"), 'Auto quality and player reloads never overwrite Twitch\'s saved quality');
+    assert.match(uiSrc, /MAX_QUALITY_ATTEMPTS = 3/, 'failed attempts are bounded');
+    assert.match(uiSrc, /changed = await setQuality\(pref\)/, 'done depends on the result, not on one attempt');
 });
 
 // getQualityPref / setQualityTarget with a fake localStorage.
 function qualityPrefStore(storage) {
-    const names = ['QUALITY_LADDER', 'PREF', 'QUALITY_PREF_KEY', 'done', 'armId', 'forceAttempt', 'memQualityPref', 'rearmAutoQuality',
+    const names = ['QUALITY_LADDER', 'PREF', 'QUALITY_PREF_KEY', 'done', 'armId', 'qualityAttempts', 'qualityAdWait', 'MAX_QUALITY_ATTEMPTS', 'forceAttempt', 'memQualityPref', 'rearmAutoQuality',
         'qualityHeight', 'is60', 'qualityPrefForTarget', 'normalizeQualityPref', 'getQualityPref', 'setQualityTarget'];
     return new Function('localStorage', `'use strict';
         ${names.map((name) => extract(name, uiSrc)).join('\n')}
@@ -1268,7 +1291,7 @@ test('UI CSS: Twitch ad label/countdown and display ad banner hidden, except on 
     for (const rule of rules) assert(!rule.selectors.some((x) => x.includes(':has(')) || rule.selectors.length === 1, rule.selectors.join(','));
     assert(twitchAdUi.includes('html:not([data-vaft-allow]) div:has(> [data-a-target="video-ad-label"])'));
     // Lower-third display ads shrink the player: its full height is put back (not on allowlisted channels).
-    assert(rules.some((r) => r.selectors.length === 1 && r.selectors[0] === 'html:not([data-vaft-allow]) .video-player--stream-display-ad_lower-third' && r.body === 'height:100%!important'));
+    assert(!rules.some((r) => r.selectors.some((selector) => selector.includes('video-player--stream-display-ad_lower-third'))), 'no global player-height override');
     // The display ad wrapper only: never the player container it sits in.
     assert(twitchAdUi.includes('html:not([data-vaft-allow]) [data-test-selector="sda-wrapper"]'));
     assert(twitchAdUi.includes('html:not([data-vaft-allow]) .stream-display-ad__wrapper'));
@@ -1340,15 +1363,16 @@ function pageFetchHook(allowlist = []) {
     const window = { fetch: original };
     const state = new Function('window', 'postTwitchWorkerMessage', 'console', 'allowlist', 'forcedType', `'use strict';
         let GQLDeviceID = null, ClientVersion = null, ClientSession = null, ClientIntegrityHeader = null, AuthorizationHeader = undefined;
+        let vaftCleanedUp = false, wrappedPageFetch = null;
+        const nativeFetch = window.fetch;
         const ForceAccessTokenPlayerType = forcedType;
         const AllowlistedChannels = allowlist;
-        ${extract('isChannelAllowlisted')}
-        ${extract('isAllowlistedAccessTokenRequest')}
-        ${extract('hookFetch')}
+        const pageRealFetch = window.fetch.bind(window);
+        ${['isChannelAllowlisted', 'isTwitchGqlUrl', 'isPlaybackAccessTokenOperation', 'transformPlaybackAccessTokenBody', 'hookFetch'].map((name) => extract(name)).join('\n')}
         hookFetch();
         return () => ({ GQLDeviceID, ClientVersion, ClientSession, ClientIntegrityHeader, AuthorizationHeader });
     `)(window, (key, value) => posted.push([key, value]), { log() {}, debug() {} }, allowlist, defaults.ForceAccessTokenPlayerType);
-    return { fetch: window.fetch, original, realFetch: window.realFetch, sent, posted, state };
+    return { fetch: window.fetch, original, exposedRealFetch: window.realFetch, sent, posted, state };
 }
 // Twitch web player token request (persisted query), as sent by the page.
 const tokenOperation = (login, playerType, extra = {}) => ({
@@ -1373,7 +1397,7 @@ test('page fetch hook: live token forced to the popout player type, caller init 
     assert.deepStrictEqual(hook.state(), { GQLDeviceID: 'dev1', ClientVersion: 'v1', ClientSession: 's1', ClientIntegrityHeader: 'v4.public.abc', AuthorizationHeader: 'OAuth tok' });
     await hook.fetch(GQL, { ...init, headers: new Headers(init.headers) });
     assert.strictEqual(hook.posted.length, 5, 'unchanged headers (Headers object too) are not re-posted to the worker');
-    assert.strictEqual(hook.realFetch, hook.original, 'window.realFetch (worker GQL relay) bypasses the hook');
+    assert.strictEqual(hook.exposedRealFetch, undefined, 'native fetch must stay inside the closure');
 });
 
 test('page fetch hook: batches, picture-by-picture, popout already, other requests', async () => {
@@ -1392,9 +1416,9 @@ test('page fetch hook: batches, picture-by-picture, popout already, other reques
     const other = { method: 'POST', body: JSON.stringify(tokenOperation('somestreamer', 'site')) };
     await hook.fetch('https://example.com/api', other);
     assert.strictEqual(hook.sent[4][1], other, 'non-GQL URL untouched');
-    await hook.fetch(new Request(GQL, { method: 'POST', headers: { 'Client-Version': 'v9' }, body: '{}' }));
-    assert.strictEqual(hook.state().ClientVersion, 'v9', 'headers read from a Request input');
-    await hook.fetch(new URL(GQL), { headers: [['X-Device-Id', 'dev2']] });
+    await hook.fetch(new Request(GQL, { method: 'POST', headers: { 'Client-Version': 'v9' }, body: JSON.stringify(tokenOperation('somestreamer', 'popout')) }));
+    assert.strictEqual(hook.state().ClientVersion, 'v9', 'headers read from a Request input with a token operation');
+    await hook.fetch(new URL(GQL), { method: 'POST', body: JSON.stringify(tokenOperation('somestreamer', 'popout')), headers: [['X-Device-Id', 'dev2']] });
     assert.strictEqual(hook.state().GQLDeviceID, 'dev2', 'URL input, HeadersInit array');
 });
 
@@ -1407,7 +1431,7 @@ test('page fetch hook: allowlisted channel keeps Twitch\'s own token request', a
     await hook.fetch(GQL, pbyp);
     assert.strictEqual(hook.sent[1][1], pbyp);
     await hook.fetch(GQL, { method: 'POST', body: JSON.stringify([tokenOperation('somestreamer', 'site'), tokenOperation('otherchannel', 'site')]) });
-    assert.deepStrictEqual(JSON.parse(hook.sent[2][1].body).map((op) => op.variables.playerType), ['popout', 'popout'], 'mixed batch: still forced');
+    assert.deepStrictEqual(JSON.parse(hook.sent[2][1].body).map((op) => op.variables.playerType), ['site', 'popout'], 'allowlist applied per operation, not to the whole batch');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1492,8 +1516,11 @@ class FakeTwitch {
     }
 }
 
-// The page relay of worker GQL requests (real handleWorkerFetchRequest, window.realFetch = fake GQL).
-const pageRelay = (twitch) => new Function('window', `'use strict'; ${extract('handleWorkerFetchRequest')} return handleWorkerFetchRequest;`)({ realFetch: (url, options) => twitch.gqlFetch(url, options) });
+// The page relay of worker GQL requests, with the native fetch supplied only through the closure.
+const pageRelay = (twitch) => new Function('pageRealFetch', 'WorkerFetchTimeoutMs', `'use strict';
+    ${['isTwitchGqlUrl', 'isPlaybackAccessTokenOperation', 'readBoundedResponseText', 'handleWorkerFetchRequest'].map((name) => extract(name)).join('\n')}
+    return handleWorkerFetchRequest;
+`)((url, options) => twitch.gqlFetch(url, options), 15000);
 
 function startWorker(twitch, page = {}) {
     const blob = buildWorkerBlob({
@@ -1541,7 +1568,7 @@ test('worker blob: built from the real template, Twitch worker code still runs',
     }
     const w = startWorker(new FakeTwitch(), { AllowlistedChannels: ['SomeStreamer', "x'];alert(1)//"] });
     assert.strictEqual(w.global.twitchWorkerCodeRan, true);
-    assert.deepStrictEqual(w.xhr, [BLOB_URL.replaceAll("'", '%27')]);
+    assert.deepStrictEqual(w.xhr, [BLOB_URL], 'JSON serialization preserves the blob URL without breaking the worker script');
     assert.deepStrictEqual(plain(w.global.AllowlistedChannels), ['somestreamer'], 'allowlist normalised before injection');
     assert.deepStrictEqual(plain(w.global.BackupPlayerTypes), defaults.BackupPlayerTypes);
     assert.strictEqual(w.global.GQLDeviceID, 'dev1');
@@ -1623,7 +1650,7 @@ test('worker: master with RESOLUTION listed first still gets ads replaced', asyn
     assert(!w.logs.some((line) => line.includes('Ads will leak')));
 });
 
-test('worker: preroll requests one ad segment, RequestedAds stays bounded', async () => {
+test('worker: preroll never downloads an ad segment, RequestedAds stays bounded', async () => {
     const twitch = new FakeTwitch();
     const w = startWorker(twitch);
     await w.get(USHER);
@@ -1632,7 +1659,7 @@ test('worker: preroll requests one ad segment, RequestedAds stays bounded', asyn
     for (let i = 0; i < 100; i++) info.RequestedAds.add(`https://old.example/${i}.ts`);
     twitch.primary = PREROLL;
     await w.get(urlAfter(MASTER_AVC, 'VIDEO="chunked"'));
-    assert.deepStrictEqual(AD_SEGMENTS.filter((url) => twitch.requests.includes(url)), [AD_SEGMENTS[0]]);
+    assert.deepStrictEqual(AD_SEGMENTS.filter((url) => twitch.requests.includes(url)), [], 'no pre-roll ad segment prefetch');
     assert.strictEqual(info.RequestedAds.size, 100);
     assert(info.RequestedAds.has(AD_SEGMENTS[0]) && !info.RequestedAds.has('https://old.example/0.ts'), 'oldest entry evicted');
     assert.strictEqual(w.banner().isMidroll, false);
@@ -1832,6 +1859,417 @@ test('worker: GQL relay timeout cannot hang the playlist (WorkerFetchTimeoutMs)'
 });
 
 // ---------------------------------------------------------------------------------------------
+// Security regressions: exact network boundaries, safe serialization and privacy
+
+test('security: GQL endpoint validation rejects host, port, userinfo, scheme and path lookalikes', () => {
+    const isGql = new Function(`${extract('isTwitchGqlUrl')}; return isTwitchGqlUrl;`)();
+    for (const url of [GQL, `${GQL}?client=web`, 'https://gql.twitch.tv:443/gql']) {
+        assert.strictEqual(isGql(url), true, url);
+    }
+    for (const url of [
+        'http://gql.twitch.tv/gql',
+        'https://gql.twitch.tv:444/gql',
+        'https://gql.twitch.tv.evil.example/gql',
+        'https://gql.twitch.tv@evil.example/gql',
+        'https://evil@gql.twitch.tv/gql',
+        'https://gql.twitch.tv/gql/',
+        'https://gql.twitch.tv/other',
+        'https://example.com/?next=gql',
+        'not a URL',
+    ]) assert.strictEqual(isGql(url), false, url);
+});
+
+test('security: a Request token body is transformed without dropping method or headers', async () => {
+    const hook = pageFetchHook();
+    const originalBody = JSON.stringify(tokenOperation('somestreamer', 'site'));
+    const request = new Request(GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Client-Version': 'request-v1', 'X-Test': 'kept' },
+        body: originalBody,
+    });
+    const callerCopy = await request.clone().text();
+    assert.strictEqual(await hook.fetch(request), 'response');
+    assert.strictEqual(hook.sent.length, 1);
+    const sent = hook.sent[0][0];
+    assert(sent instanceof Request, 'the replacement remains a Request');
+    assert.strictEqual(sent.method, 'POST');
+    assert.strictEqual(sent.headers.get('X-Test'), 'kept');
+    assert.strictEqual(JSON.parse(await sent.clone().text()).variables.playerType, 'popout');
+    assert.strictEqual(JSON.parse(callerCopy).variables.playerType, 'site', 'caller payload was not edited in place');
+    assert.strictEqual(hook.state().ClientVersion, 'request-v1');
+});
+
+test('security: headers are not captured for non-token GQL operations or lookalike URLs', async () => {
+    const hook = pageFetchHook();
+    const otherOperation = new Request(GQL, {
+        method: 'POST',
+        headers: { 'Client-Version': 'must-not-leak', 'X-Device-Id': 'must-not-leak', Authorization: 'must-not-leak' },
+        body: JSON.stringify({ operationName: 'ChannelShell', variables: { login: 'somestreamer' } }),
+    });
+    await hook.fetch(otherOperation);
+    assert.strictEqual(hook.sent[0][0], otherOperation, 'non-token request passes through by identity');
+    assert.deepStrictEqual(hook.posted, []);
+    assert.deepStrictEqual(hook.state(), { GQLDeviceID: null, ClientVersion: null, ClientSession: null, ClientIntegrityHeader: null, AuthorizationHeader: undefined });
+    await hook.fetch('https://gql.twitch.tv.evil.example/gql', {
+        method: 'POST',
+        headers: { 'Client-Version': 'also-private' },
+        body: JSON.stringify(tokenOperation('somestreamer', 'site')),
+    });
+    assert.strictEqual(hook.state().ClientVersion, null);
+    assert.strictEqual(hook.exposedRealFetch, undefined);
+});
+
+test('security: worker relay allows only bounded token POSTs and strips unapproved headers', async () => {
+    const calls = [];
+    const twitch = {
+        gqlFetch: async (url, options) => {
+            calls.push({ url, options });
+            return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'must-not-return' } });
+        },
+    };
+    const relay = pageRelay(twitch);
+    const request = (id, url = GQL) => ({
+        id,
+        url,
+        options: {
+            method: 'POST',
+            body: JSON.stringify(tokenOperation('somestreamer', 'site')),
+            headers: { Authorization: 'OAuth relay-token', 'Client-Integrity': 'public-integrity', Cookie: 'secret', 'X-Evil': 'blocked' },
+        },
+    });
+    const ok = await relay(request('ok'));
+    assert.strictEqual(ok.status, 200);
+    assert.strictEqual(ok.body, '{"ok":true}');
+    assert.deepStrictEqual(ok.headers, { 'content-type': 'application/json' });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].options.redirect, 'error');
+    assert.strictEqual(calls[0].options.credentials, 'omit');
+    assert.strictEqual(calls[0].options.referrerPolicy, 'no-referrer');
+    assert.strictEqual(calls[0].options.headers.get('Authorization'), 'OAuth relay-token');
+    assert.strictEqual(calls[0].options.headers.get('Client-Integrity'), 'public-integrity');
+    assert.strictEqual(calls[0].options.headers.get('Cookie'), null);
+    assert.strictEqual(calls[0].options.headers.get('X-Evil'), null);
+
+    const rejected = [
+        request('host', 'https://gql.twitch.tv.evil.example/gql'),
+        request('port', 'https://gql.twitch.tv:444/gql'),
+        request('userinfo', 'https://user@gql.twitch.tv/gql'),
+        request('method', GQL),
+        request('operation', GQL),
+        request('id', GQL),
+    ];
+    rejected[3].options.method = 'PUT';
+    rejected[4].options.body = JSON.stringify({ operationName: 'ChannelShell', variables: {} });
+    rejected[5].id = 'x'.repeat(129);
+    for (const value of rejected) assert.strictEqual((await relay(value)).error, 'Unsupported worker request');
+    assert.strictEqual(calls.length, 1, 'rejected requests never reach native fetch');
+});
+
+test('security: relay and response reader enforce UTF-8 byte limits, not string length', async () => {
+    const calls = [];
+    const relay = pageRelay({ gqlFetch: async (...args) => { calls.push(args); return new Response('{}'); } });
+    const oversized = JSON.stringify(tokenOperation('somestreamer', 'site', { padding: '€'.repeat(3000) }));
+    assert(oversized.length < 8192 && new TextEncoder().encode(oversized).byteLength > 8192);
+    const result = await relay({ id: 'utf8', url: GQL, options: { method: 'POST', body: oversized, headers: {} } });
+    assert.strictEqual(result.error, 'Unsupported worker request');
+    assert.strictEqual(calls.length, 0);
+
+    const readBounded = new Function('TextEncoder', 'TextDecoder', `${extract('readBoundedResponseText')}; return readBoundedResponseText;`)(TextEncoder, TextDecoder);
+    const bytes = new TextEncoder().encode('A€B');
+    const stream = new ReadableStream({
+        start(controller) {
+            for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+            controller.close();
+        },
+    });
+    assert.strictEqual(await readBounded(new Response(stream), 5), 'A€B', 'split multibyte characters are decoded incrementally');
+    await assert.rejects(readBounded(new Response('€'), 2), /Response too large/);
+    await assert.rejects(readBounded(new Response('ok', { headers: { 'content-length': '3' } }), 2), /Response too large/);
+});
+
+test('security: worker blob JSON serialization withstands quotes, backticks and template placeholders', () => {
+    const attack = '\"\';globalThis.vaftInjected=true;//`${globalThis.vaftInjected=true}`\\ \n\u2028end';
+    const twitchBlobUrl = `${BLOB_URL}${attack}`;
+    const w = startWorker(new FakeTwitch(), {
+        twitchBlobUrl,
+        GQLDeviceID: attack,
+        AuthorizationHeader: attack,
+        ClientIntegrityHeader: attack,
+        ClientVersion: attack,
+        ClientSession: attack,
+    });
+    assert.strictEqual(w.global.vaftInjected, undefined, 'worker data never became executable code');
+    assert.strictEqual(w.global.GQLDeviceID, attack);
+    assert.strictEqual(w.global.AuthorizationHeader, attack);
+    assert.strictEqual(w.global.ClientIntegrityHeader, attack);
+    assert.strictEqual(w.global.ClientVersion, attack);
+    assert.strictEqual(w.global.ClientSession, attack);
+    assert.deepStrictEqual(w.xhr, [twitchBlobUrl]);
+    assert.strictEqual(w.global.twitchWorkerCodeRan, true);
+});
+
+test('security: __proto__ is an own cache entry and never pollutes object prototypes', async () => {
+    const twitch = new FakeTwitch();
+    const w = startWorker(twitch);
+    const protoUsher = USHER.replaceAll(CHANNEL, '__proto__');
+    await w.get(protoUsher);
+    assert.strictEqual(Object.getPrototypeOf(w.global.StreamInfos), null);
+    assert.strictEqual(Object.getPrototypeOf(w.global.StreamInfosByUrl), null);
+    assert(Object.prototype.hasOwnProperty.call(w.global.StreamInfos, '__proto__'));
+    assert.strictEqual(w.global.StreamInfos.__proto__.ChannelName, '__proto__');
+    assert.strictEqual({}.ChannelName, undefined);
+
+    const watched = new Function(`'use strict';
+        ${['normalizeAdStats', 'addAdStats', 'normalizeWatchedAds', 'addWatchedAds'].map((name) => extract(name)).join('\n')}
+        return addWatchedAds({}, '__proto__', 1, 2, 1000);
+    `)();
+    assert(Object.prototype.hasOwnProperty.call(watched, '__proto__'));
+    assert.strictEqual(watched.__proto__.breaks, 1);
+    assert.strictEqual(Object.getPrototypeOf(watched), Object.prototype);
+    assert.strictEqual({}.breaks, undefined);
+});
+
+test('worker: rotated signatures match the registered rendition, another origin does not', async () => {
+    const twitch = new FakeTwitch();
+    const w = startWorker(twitch);
+    await w.get(USHER);
+    w.streamInfo().LastPlayerReload = 0;
+    twitch.primary = AD;
+    const original = urlAfter(MASTER_AVC, 'VIDEO="chunked"');
+    const rotated = new URL(original);
+    rotated.searchParams.set('sig', 'rotated-signature');
+    assert.strictEqual((await w.get(rotated.href)).text, tagSegments(LIVE, 'mobile_feed'));
+
+    const tokensBefore = twitch.tokens.length;
+    const foreign = new URL(rotated);
+    foreign.hostname = 'example.com';
+    assert.strictEqual((await w.get(foreign.href)).text, AD, 'same path on another origin is not associated with this channel');
+    assert.strictEqual(twitch.tokens.length, tokensBefore, 'foreign playlist did not trigger a backup token');
+});
+
+test('worker: modified playlist responses preserve status, headers, URL and clone metadata', async () => {
+    const makeResponse = new Function(`${extract('playlistResponse')}; return playlistResponse;`)();
+    const original = new Response('original', {
+        status: 206,
+        statusText: 'Partial',
+        headers: { 'content-type': 'application/vnd.apple.mpegurl', 'content-length': '8', etag: 'stale', 'x-test': 'kept' },
+    });
+    Object.defineProperties(original, {
+        url: { value: 'https://video-weaver.example/final.m3u8' },
+        type: { value: 'cors' },
+        redirected: { value: true },
+    });
+    assert.strictEqual(makeResponse(original, 'original', 'original'), original, 'unchanged playlists keep the original response');
+    const changed = makeResponse(original, 'original', 'modified');
+    assert.strictEqual(changed.status, 206);
+    assert.strictEqual(changed.statusText, 'Partial');
+    assert.strictEqual(changed.headers.get('x-test'), 'kept');
+    assert.strictEqual(changed.headers.get('content-length'), null);
+    assert.strictEqual(changed.headers.get('etag'), null);
+    assert.strictEqual(changed.url, original.url);
+    assert.strictEqual(changed.type, 'cors');
+    assert.strictEqual(changed.redirected, true);
+    const clone = changed.clone();
+    assert.strictEqual(clone.url, original.url);
+    assert.strictEqual(clone.type, 'cors');
+    assert.strictEqual(clone.redirected, true);
+    assert.strictEqual(await clone.text(), 'modified');
+});
+
+test('worker: malformed attributes and numeric resolutions cannot abort playlist processing', () => {
+    const helpers = m3u8Helpers();
+    assert.doesNotThrow(() => helpers.parseAttributes('#EXT-X-STREAM-INF:RESOLUTION="broken,CODECS="avc1.64002A'));
+    const malformed = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1080,CODECS="avc1.64002A"\nhttps://example.com/720.m3u8\n';
+    assert.strictEqual(helpers.getStreamUrlForResolution(malformed, { Resolution: '1920x1080', Codecs: 'avc1.64002A' }), null);
+    assert.strictEqual(helpers.getStreamUrlForResolution(malformed, { Resolution: 1080, Codecs: 'avc1.64002A' }), null);
+    assert.strictEqual(helpers.getStreamUrlForResolution(null, { Resolution: '1920x1080' }), null);
+    const valid = malformed.replace('RESOLUTION=1080', 'RESOLUTION=1280x720');
+    assert.strictEqual(helpers.getStreamUrlForResolution(valid, { Resolution: '1920x1080', Codecs: 'avc1.64002A' }), 'https://example.com/720.m3u8');
+});
+
+test('privacy: redacted diagnostics use an explicit allowlist and aggregate watched ads', () => {
+    const normalize = new Function(`${extract('normalizeAdMethods')}; return normalizeAdMethods;`)();
+    const redact = new Function('normalizeAdMethods', `${extract('redactVaftStatus')}; return redactVaftStatus;`)(normalize);
+    const secret = 'private-channel';
+    const result = redact({
+        version: '38.1.0', workerCount: 2, backupMode: '360p', autoQuality: 'on',
+        allowlist: [secret], channel: secret, lastUpdate: 1234, backupPlayerType: secret,
+        displayAds: { state: 'declined', moduleId: secret, declineReason: secret },
+        health: { workerHooked: true, lastWorkerMessageAt: 1234, warnings: [{ code: 'worker-not-hooked', message: secret, url: secret }, { code: 'BAD CODE', message: secret }] },
+        adStats: { breaks: 2, seconds: 3.04, since: 1234, methods: { full: 1, low: 2, strip: 3 }, lastAd: { channel: secret, at: 1234 } },
+        watchedAds: { [secret]: { breaks: 4, seconds: 5, since: 1234 }, other: { breaks: 1, seconds: 2 } },
+    });
+    const serialized = JSON.stringify(result);
+    assert(!serialized.includes(secret), serialized);
+    assert(!serialized.includes('1234'), serialized);
+    assert.deepStrictEqual(Object.keys(result).sort(), ['adStats', 'allowlisted', 'autoQuality', 'backupMode', 'displayAds', 'health', 'isMidroll', 'numStrippedAdSegments', 'showingAd', 'strippingSegments', 'watchedAds', 'workerCount', 'version'].sort());
+    assert.deepStrictEqual(result.displayAds, { state: 'declined' });
+    assert.deepStrictEqual(result.health, { workerHooked: true, warnings: ['worker-not-hooked'] });
+    assert.deepStrictEqual(result.watchedAds, { breaks: 5, seconds: 7 });
+    assert.deepStrictEqual(result.adStats, { breaks: 2, seconds: 3, methods: { full: 1, low: 2, strip: 3 } });
+    assert.strictEqual('allowlist' in result, false);
+    assert.strictEqual('channel' in result, false);
+    assert.strictEqual('lastAd' in result.adStats, false);
+});
+
+test('security: worker status messages cannot inject unknown fields or alter prototypes', () => {
+    const state = { channel: null, showingAd: false, strippingSegments: false, backupPlayerType: null, lastPlayerReload: null, numStrippedAdSegments: 0, isMidroll: false, allowlisted: false, lastUpdate: null };
+    const update = new Function('vaftRuntimeStatus', 'Date', `${extract('updateVaftRuntimeStatus')}; return updateVaftRuntimeStatus;`)(state, { now: () => 1234 });
+    const message = JSON.parse('{"channel":"somestreamer","showingAd":true,"__proto__":{"polluted":true},"constructor":"bad","unknown":"bad","numStrippedAdSegments":-1}');
+    update(message);
+    assert.strictEqual(state.channel, 'somestreamer');
+    assert.strictEqual(state.showingAd, true);
+    assert.strictEqual(state.numStrippedAdSegments, 0, 'invalid known fields are ignored');
+    assert.strictEqual(Object.getPrototypeOf(state), Object.prototype);
+    assert.strictEqual(state.polluted, undefined);
+    assert.strictEqual(state.unknown, undefined);
+    assert.strictEqual(state.constructor, Object);
+    assert.strictEqual(state.lastUpdate, 1234);
+    assert.strictEqual({}.polluted, undefined);
+    update(null);
+    update([]);
+    assert.strictEqual(state.lastUpdate, 1234, 'invalid messages do not touch state');
+});
+
+test('storage: clear() and individual events synchronize cached core settings', () => {
+    const values = new Map();
+    const calls = [];
+    let mode = 'initial';
+    let allowlist = ['initial'];
+    const handler = new Function('localStorage', 'vaftCleanedUp', 'applyAdBackupMode', 'postTwitchWorkerMessage', 'BackupPlayerTypes', 'applyAllowlist', `'use strict';
+        ${['normalizeAllowlist', 'parseStoredAllowlist', 'handleCoreStorageEvent'].map((name) => extract(name)).join('\n')}
+        return handleCoreStorageEvent;
+    `)(
+        { getItem: (key) => values.get(key) ?? null },
+        false,
+        (value) => { mode = value; calls.push(['mode', value]); },
+        (key, value) => calls.push([key, value]),
+        ['mobile_feed'],
+        (value) => { allowlist = value; calls.push(['allowlist', value]); },
+    );
+    handler({ key: null, newValue: null });
+    assert.strictEqual(mode, null);
+    assert.deepStrictEqual(allowlist, []);
+    assert(calls.some(([key]) => key === 'UpdateBackupPlayerTypes'));
+    handler({ key: 'vaftAllowlist', newValue: '["SomeStreamer","__proto__","bad!"]' });
+    assert.deepStrictEqual(allowlist, ['somestreamer', '__proto__']);
+    handler({ key: 'adBackupMode', newValue: 'source' });
+    assert.strictEqual(mode, 'source');
+});
+
+test('storage: Web Locks serializes stats writes and older browsers use the documented fallback', async () => {
+    const requests = [];
+    let tail = Promise.resolve();
+    const navigator = { locks: { request(name, options, write) {
+        requests.push({ name, options });
+        const result = tail.then(() => write({ name }));
+        tail = result.catch(() => {});
+        return result;
+    } } };
+    const withLock = new Function('navigator', `${extract('withAdStatsLock')}; return withAdStatsLock;`)(navigator);
+    let active = 0;
+    let maxActive = 0;
+    await Promise.all([1, 2, 3].map((value) => withLock(async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        return value;
+    })));
+    assert.strictEqual(maxActive, 1);
+    assert.strictEqual(requests.length, 3);
+    assert(requests.every((r) => r.name === 'vaft-ad-stats' && r.options.mode === 'exclusive'));
+    const fallback = new Function('navigator', `${extract('withAdStatsLock')}; return withAdStatsLock;`)({});
+    let called = false;
+    await fallback(() => { called = true; });
+    assert.strictEqual(called, true);
+});
+
+test('UI quality: player API succeeds without touching the DOM and failure falls back safely', async () => {
+    const build = (window, q) => new Function('window', 'q', `'use strict';
+        let uiCleanedUp = false;
+        ${['sleep', 'pickQualityOption', 'waitForValue', 'setQuality'].map((name) => extract(name, uiSrc)).join('\n')}
+        setQuality.cleanup = () => { uiCleanedUp = true; };
+        return setQuality;
+    `)(window, q);
+    let apiCalls = 0;
+    let domReads = 0;
+    const api = build({ vaftSetQuality: async (pref) => { apiCalls++; assert.deepStrictEqual(pref, ['1080p60']); return true; } }, () => { domReads++; return null; });
+    assert.strictEqual(await api(['1080p60']), true);
+    assert.strictEqual(apiCalls, 1);
+    assert.strictEqual(domReads, 0, 'successful player API never opens the settings menu');
+    const fallback = build({ vaftSetQuality: async () => false }, () => null);
+    assert.strictEqual(await fallback(['1080p60']), false, 'missing API and menu report failure for the bounded retry loop');
+
+    let releaseApi;
+    let lateDomReads = 0;
+    const pendingApi = build({ vaftSetQuality: () => new Promise((resolve) => { releaseApi = resolve; }) }, () => { lateDomReads++; return null; });
+    const pending = pendingApi(['1080p60']);
+    pendingApi.cleanup();
+    releaseApi(true);
+    assert.strictEqual(await pending, false, 'cleanup wins over a late API result');
+    assert.strictEqual(lateDomReads, 0, 'no settings-menu fallback runs after cleanup');
+});
+
+test('player reload: paused reload works, saved quality is untouched and late setting changes win', () => {
+    const harness = (initial) => {
+        const store = new Map(Object.entries(initial));
+        const timers = new Map();
+        const calls = [];
+        let nextTimer = 1;
+        const player = {
+            isPaused: () => true,
+            core: { paused: true, state: { muted: false, volume: 0.7, quality: { group: 'chunked' } } },
+            pause() { calls.push('pause'); },
+            play() { calls.push('play'); },
+        };
+        const playerState = { setSrc: (options) => calls.push(['setSrc', options]) };
+        const localStorage = {
+            getItem: (key) => store.get(key) ?? null,
+            setItem: (key, value) => store.set(key, String(value)),
+            removeItem: (key) => store.delete(key),
+        };
+        const run = new Function('getPlayerAndState', 'localStorage', 'postTwitchWorkerMessage', 'playerBufferState', 'preservePlayerSettingsOnReload', 'vaftCleanedUp', 'setTimeout', 'clearTimeout', 'playerSettingsRestoreTimeoutId', 'console', `'use strict';
+            ${extract('doTwitchPlayerTask')}
+            return doTwitchPlayerTask;
+        `)(
+            () => ({ player, state: playerState }),
+            localStorage,
+            (key) => calls.push([key]),
+            { lastFixTime: 0, numSame: 0 },
+            true,
+            false,
+            (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
+            (id) => timers.delete(id),
+            null,
+            { log() {} },
+        );
+        return { run, store, timers, calls };
+    };
+
+    const changed = harness({ 'video-muted': '{"default":true}', volume: '0.9', 'video-quality': '{"default":"1080p60"}' });
+    changed.run(false, true);
+    assert(changed.calls.some(([key]) => key === 'setSrc'), 'reload works while paused');
+    assert.strictEqual(changed.calls.includes('play'), false, 'paused playback is not forced');
+    assert.strictEqual(changed.store.get('video-quality'), '{"default":"1080p60"}');
+    assert.strictEqual(changed.store.get('video-muted'), '{"default":false}');
+    assert.strictEqual(changed.store.get('volume'), '0.7');
+    changed.store.set('volume', '0.2'); // Viewer changes the setting during the reload.
+    for (const { fn } of changed.timers.values()) fn();
+    assert.strictEqual(changed.store.get('video-muted'), '{"default":true}', 'unchanged temporary value is restored');
+    assert.strictEqual(changed.store.get('volume'), '0.2', 'late viewer change is not overwritten');
+    assert.strictEqual(changed.store.get('video-quality'), '{"default":"1080p60"}');
+
+    const absent = harness({});
+    absent.run(false, true);
+    assert(absent.store.has('video-muted') && absent.store.has('volume'));
+    for (const { fn } of absent.timers.values()) fn();
+    assert.strictEqual(absent.store.has('video-muted'), false, 'previously absent mute key is removed');
+    assert.strictEqual(absent.store.has('volume'), false, 'previously absent volume key is removed');
+    assert.strictEqual(absent.store.has('video-quality'), false);
+});
+
+// ---------------------------------------------------------------------------------------------
 // Structural checks (what node cannot run: page/worker scope boundaries, DOM APIs)
 
 // Drops // comments (line or trailing); keeps https:// and base64 "//" inside strings.
@@ -1864,13 +2302,18 @@ test('UI builds its DOM without HTML strings; the core\'s only innerHTML is a st
     }
 });
 
-test('background-tab guards use the native hidden check (document.hidden is spoofed)', () => {
+test('background tabs use native visibility; the global spoof is explicit legacy opt-in only', () => {
     assert(!/\bdocument\.(hidden|webkitHidden|mozHidden|visibilityState)\b/.test(stripComments(src)), 'document.hidden read directly');
     assert(uiSrc.includes('window.vaftIsDocumentHidden'), 'UI loops must skip work through window.vaftIsDocumentHidden()');
+    assert.match(coreSrc, /localStorage\.getItem\('vaftLegacyVisibility'\) === 'on'/);
+    assert.match(coreSrc, /if \(!forceVisible\) return;/);
 });
 
-test('auto quality makes one attempt per page (no settings-menu retry loop)', () => {
+test('auto quality marks done only after success or three failed attempts', () => {
     assert(!/done\s*=\s*await\s+setQuality\(/.test(uiSrc));
+    assert.match(uiSrc, /MAX_QUALITY_ATTEMPTS = 3/);
+    assert.match(uiSrc, /changed = await setQuality\(pref\)/);
+    assert.match(uiSrc, /\+\+qualityAttempts >= MAX_QUALITY_ATTEMPTS/);
 });
 
 test('persisted localStorage keys are still read and written (renaming one resets every user\'s setting)', () => {
@@ -1922,5 +2365,5 @@ const watchdog = setTimeout(() => {
         process.exitCode = 1;
         return;
     }
-    console.log('OK');
+    console.log(`OK (${tests.length} checks)`);
 })();

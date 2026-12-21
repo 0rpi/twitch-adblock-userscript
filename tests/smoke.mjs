@@ -420,12 +420,16 @@ async function runLocal(browser, us) {
                     status,
                     statusError,
                     hasSetAdBackupMode: typeof window.setAdBackupMode === 'function',
+                    hasRealFetch: typeof window.realFetch !== 'undefined',
+                    visibilityOverridden: !!Object.getOwnPropertyDescriptor(document, 'hidden') || !!Object.getOwnPropertyDescriptor(document, 'visibilityState'),
                 };
             });
             check('window.twitchAdSolutionsVersion === 24', basics.tas === 24, `got ${basics.tas}`);
             check('window.vaftStatus() returns an object', basics.hasStatusFn && basics.status && typeof basics.status === 'object', basics.statusError || `got ${JSON.stringify(basics.status)}`);
             check('vaftStatus().version matches @version', basics.status?.version === us.version, `status ${basics.status?.version} vs header ${us.version}`);
             check('window.setAdBackupMode exists', basics.hasSetAdBackupMode);
+            check('native fetch is not exposed globally', basics.hasRealFetch === false);
+            check('native visibility is not overridden by default', basics.visibilityOverridden === false);
 
             const uiReady = await waitFor(page, () => !!document.querySelector('#vaft-ad-mode'), null, 6000);
             const ui = await page.evaluate(() => {
@@ -518,6 +522,17 @@ async function runWorkerFlow(page, state, hasUi) {
     check('backup: player gets the ad-free mobile_feed feed', backup.media?.includes('/smokebackup/backup-mobile_feed/live-0.ts') && !backup.media.includes('stitched'), backup.media);
     const mobileToken = state.gql.find((g) => g.login === 'smokebackup' && g.playerType === 'mobile_feed');
     check('backup: mobile_feed token asked as android', mobileToken?.platform === 'android', JSON.stringify(mobileToken));
+
+    const requestToken = await page.evaluate(async () => {
+        const body = JSON.stringify({ operationName: 'PlaybackAccessToken', variables: { isLive: true, login: 'smokerequest', isVod: false, vodID: '', playerType: 'site', platform: 'web' } });
+        const request = new Request('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Client-Version': 'smoke-request' }, body });
+        const callerBody = await request.clone().text();
+        const response = await fetch(request);
+        const payload = await response.json();
+        return { callerBody, token: payload?.data?.streamPlaybackAccessToken?.value || null };
+    });
+    check('Request body: caller payload stays site and the sent token is popout', JSON.parse(requestToken.callerBody).variables.playerType === 'site' && requestToken.token === 'backup-popout' && state.gql.some((g) => g.login === 'smokerequest' && g.playerType === 'popout'), JSON.stringify(requestToken));
+
     let st = await page.evaluate(() => window.vaftStatus());
     check('backup: vaftStatus shows ad + mobile_feed backup', st.showingAd === true && st.backupPlayerType === 'mobile_feed' && st.channel === 'smokebackup', JSON.stringify(st));
     check('backup: ad overlay element created', await page.evaluate(() => !!document.querySelector('.video-player .adblock-overlay')));
@@ -620,6 +635,8 @@ async function runWorkerFlow(page, state, hasUi) {
     const counted = await waitFor(page, () => window.getVaftWatchedAds?.().smokeallow?.breaks === 1, null, 3000);
     const support = await page.evaluate(() => ({ watched: window.getVaftWatchedAds(), blocked: window.getVaftAdStats().breaks, status: window.vaftStatus().watchedAds }));
     check('allowlisted: ad counted as watched for that channel, not as blocked', counted && support.blocked === blockedBefore && support.status?.smokeallow?.breaks === 1, JSON.stringify({ blockedBefore, ...support }));
+    const redacted = await page.evaluate(() => window.vaftStatus({ redact: true }));
+    check('redacted status omits channel, allowlist, timestamps and per-channel history', !JSON.stringify(redacted).includes('smokeallow') && !('allowlist' in redacted) && !('channel' in redacted) && !('lastUpdate' in redacted) && !('smokeallow' in redacted.watchedAds), JSON.stringify(redacted));
     state.adActive.delete('smokeallow');
     await page.evaluate((variant) => window.__smoke.run({ channel: 'smokeallow', variant }), allowed.variant);
     await page.evaluate(() => window.setVaftAllowlist([]));
@@ -629,6 +646,21 @@ async function runWorkerFlow(page, state, hasUi) {
 
     if (hasUi) await runIndicatorAndAllowlist(page);
     if (hasUi) await runSupportedList(page);
+
+    const cleanup = await page.evaluate(() => {
+        const wrappedFetch = window.fetch;
+        const wrappedWorker = window.Worker;
+        const fetchWasWrapped = wrappedFetch?.vaftWrapped === true;
+        window.vaftCleanup?.();
+        return {
+            fetchWasWrapped,
+            fetchRestored: window.fetch !== wrappedFetch,
+            workerRestored: window.Worker !== wrappedWorker,
+            uiRemoved: !document.querySelector('#vaft-ad-mode') && !document.querySelector('#vaft-panel') && !document.querySelector('#vaft-style'),
+            mutexRemoved: typeof window.twitchAdSolutionsVersion === 'undefined',
+        };
+    });
+    check('vaftCleanup restores fetch, Worker, UI and the anti-conflict mutex', cleanup.fetchWasWrapped && cleanup.fetchRestored && cleanup.workerRestored && cleanup.uiRemoved && cleanup.mutexRemoved, JSON.stringify(cleanup));
 }
 
 // Panel list of supported channels: estimate from the ads watched there, × twice removes a channel.
@@ -792,7 +824,7 @@ async function runLive(browser, us) {
         const snap = await page.evaluate(async () => {
             const out = { tas: window.twitchAdSolutionsVersion, hasStatusFn: typeof window.vaftStatus === 'function', ui: !!document.querySelector('#vaft-ad-mode'), uiAnchor: document.querySelector('#vaft-ad-mode')?.dataset.anchor || null };
             try {
-                out.status = out.hasStatusFn ? window.vaftStatus() : null;
+                out.status = out.hasStatusFn ? window.vaftStatus({ redact: true }) : null;
             } catch (err) {
                 out.statusError = String(err);
             }
@@ -804,7 +836,7 @@ async function runLive(browser, us) {
             }
             return out;
         });
-        console.log(`  vaftStatus(): ${JSON.stringify(snap.status)}`);
+        console.log(`  vaftStatus({redact:true}): ${JSON.stringify(snap.status)}`);
         console.log(`  video: ${JSON.stringify(snap.video || null)}`);
 
         const scriptErrors = sink.pageErrors.filter(fromScript);

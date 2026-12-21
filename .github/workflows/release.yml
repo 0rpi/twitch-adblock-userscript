@@ -1,24 +1,30 @@
-# Tag push vX.Y.Z -> checks -> GitHub Release with the CHANGELOG section and the userscript.
-# The tag must equal @version in twitch-adblock.user.js and CHANGELOG.md must have a
-# "## [X.Y.Z]" section. Users keep auto-updating from @updateURL (raw main); the
-# release is the changelog + a pinned copy of the file.
+# Tag push vX.Y.Z -> full offline checks -> immutable GitHub Release + provenance.
+# The tag must equal @version. Auto-update uses the release asset, never mutable raw main.
+# Ubuntu 24.04 is explicit: Playwright 1.56.1 does not support Ubuntu 26.04.
 name: release
 on:
   push:
     tags:
       - 'v*.*.*'
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 jobs:
   release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -36,14 +42,17 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - run: node check.js
-      - run: npm ci
+      - run: npm run test:security
+      - run: npm ci --ignore-scripts
       - run: npm run lint
+      - run: npm run test:tooling
+      - run: npx playwright install --with-deps chromium
+      - name: Offline browser smoke test is a release gate
+        run: npm run smoke
       - name: Extract CHANGELOG section
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # Lines after "## [X.Y.Z]" up to the next "## [" heading or link references.
           awk -v v="$VERSION" '
             index($0, "## [" v "]") == 1 { on = 1; next }
             on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
@@ -62,17 +71,22 @@ jobs:
             exit 1
           fi
           cat release-notes.md
-      - name: Create or update GitHub Release
+      - name: Generate userscript checksum
+        run: sha256sum twitch-adblock.user.js > twitch-adblock.user.js.sha256
+      - name: Attest userscript provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-checksums: twitch-adblock.user.js.sha256
+      - name: Create a new immutable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::release $GITHUB_REF_NAME already exists; releases are never edited or clobbered"
+            exit 1
+          fi
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "v$VERSION" --notes-file release-notes.md "${flags[@]}"
-            gh release upload "$GITHUB_REF_NAME" twitch-adblock.user.js --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" twitch-adblock.user.js \
-              --verify-tag --title "v$VERSION" --notes-file release-notes.md "${flags[@]}"
-          fi
+          gh release create "$GITHUB_REF_NAME" twitch-adblock.user.js twitch-adblock.user.js.sha256 \
+            --verify-tag --title "v$VERSION" --notes-file release-notes.md "${flags[@]}"
