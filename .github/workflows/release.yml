@@ -1,6 +1,6 @@
 # Tag push vX.Y.Z -> full offline checks -> immutable GitHub Release + provenance.
 # The tag must equal @version. Auto-update uses the release asset, never mutable raw main.
-# Ubuntu 24.04 is explicit: Playwright 1.56.1 does not support Ubuntu 26.04.
+# Ubuntu 26.04 is explicit: Playwright 1.66.1 supports this runner and Chromium.
 name: release
 on:
   push:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: release
     timeout-minutes: 15
     permissions:
