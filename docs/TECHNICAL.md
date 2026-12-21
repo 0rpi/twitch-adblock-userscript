@@ -53,7 +53,7 @@ npm run smoke            # offline Playwright browser smoke test
 npm run smoke:live       # real Twitch, informational only
 ```
 
-`@version` and `SCRIPT_VERSION` are the public release number. `ourTwitchAdSolutionsVersion = 24` is the separate anti-conflict mutex. CI runs security tests, lint, tooling tests and the offline browser smoke test with `npm ci --ignore-scripts` and non-persistent checkout credentials. The release workflow repeats them, generates a SHA-256 checksum and a provenance attestation, and refuses to edit or clobber an existing release.
+`@version` and `SCRIPT_VERSION` are the public release number. `ourTwitchAdSolutionsVersion = 24` is the separate anti-conflict mutex. CI runs security tests, lint, tooling tests and the offline browser smoke test with `npm ci --ignore-scripts` and non-persistent checkout credentials. Browser jobs are pinned to `ubuntu-24.04` while Playwright 1.56.1 is used, because `ubuntu-latest` now provides Ubuntu 26.04, which that Playwright version does not support. The release workflow repeats the checks, generates a SHA-256 checksum and a provenance attestation, and refuses to edit or clobber an existing release.
 
 To release: bump both versions, add a dated `CHANGELOG.md` section, validate, commit, tag `vX.Y.Z`, and push the tag through the protected release process. See [SECURITY](SECURITY.md) for required repository settings.
 
@@ -114,7 +114,7 @@ npm run smoke            # smoke Playwright hors ligne
 npm run smoke:live       # vrai Twitch, signal informatif seulement
 ```
 
-`@version` et `SCRIPT_VERSION` forment la version publique. `ourTwitchAdSolutionsVersion = 24` est le mutex anti-conflit séparé. La CI exécute tests sécurité, lint, tooling et smoke hors ligne avec `npm ci --ignore-scripts` et des credentials Git non persistants. La release les répète, produit un SHA-256 et une attestation de provenance, puis refuse d'écraser une release existante.
+`@version` et `SCRIPT_VERSION` forment la version publique. `ourTwitchAdSolutionsVersion = 24` est le mutex anti-conflit séparé. La CI exécute tests sécurité, lint, tooling et smoke hors ligne avec `npm ci --ignore-scripts` et des credentials Git non persistants. Les jobs navigateur sont épinglés à `ubuntu-24.04` avec Playwright 1.56.1, car `ubuntu-latest` fournit maintenant Ubuntu 26.04, que cette version de Playwright ne prend pas en charge. La release répète les checks, produit un SHA-256 et une attestation de provenance, puis refuse d'écraser une release existante.
 
 Pour publier : bumper les deux versions, dater le CHANGELOG, valider, committer, tagger `vX.Y.Z` et passer par le processus protégé décrit dans [SECURITY](SECURITY.md).
 

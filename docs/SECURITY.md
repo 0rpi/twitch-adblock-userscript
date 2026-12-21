@@ -41,16 +41,17 @@ Out of scope: a malicious Twitch page already executing arbitrary JavaScript in 
 - **81/81 dynamic checks passed** with `node check.js`. These execute the real extracted functions and the real worker blob against synthetic Twitch/HLS/GQL fixtures.
 - **12/12 static security checks passed** with `node tests/security.test.mjs`.
 - `node tests/fork-watch.test.mjs` passed.
-- The sandbox blocked every `npm` command, including `npm run`. The test scripts were therefore invoked directly with Node. No package installation was attempted.
+- Remote [PR #3](https://github.com/0rpi/twitch-adblock-userscript/pull/3) checks passed after the Ubuntu pin: `test`, `lint`, `version` and the offline `smoke` job. This ran ESLint and Playwright/Chromium on GitHub Actions, not in the local sandbox.
+- The first remote smoke run failed at `npx playwright install --with-deps chromium`. The failure matched the documented Ubuntu 26.04 incompatibility of Playwright 1.56.1 after `ubuntu-latest` moved to that release. Browser jobs now explicitly use `ubuntu-24.04`; the rerun passed.
+- The sandbox blocked every local `npm` command, including `npm run`. Local test scripts were therefore invoked directly with Node. No package installation was attempted.
 - npm manifest and lockfile are consistent: exact development-only versions, lockfile v3, registry.npmjs.org resolutions and integrity fields.
-- No obvious private key or access token was found. Twitch's web Client-ID and persisted-query hash are public identifiers, not secrets.
+- No obvious private key or access token was found. Twitch's web Client-ID and persisted-query hash are public identifiers, not secrets. GitHub Advanced Security secret scanning was unavailable because the repository does not have GHAS enabled.
 
 ## Limits of the evidence
 
-- **ESLint was not run**: dependencies are absent and package installation is unavailable in the audit environment.
-- **Playwright was not run**: the package and browser are absent. `tests/smoke.mjs` was updated and syntax-checked, not executed.
-- **No live Twitch test was run**. Synthetic fixtures do not prove current ad-blocking effectiveness, layout correctness or compatibility with Twitch's current webpack bundles.
-- `actionlint`, `yamllint` and a YAML parser were unavailable. Workflows received static security checks and manual review, not a real GitHub Actions run.
+- Local ESLint and Playwright were unavailable. Their remote PR checks passed, but this does not replace a reviewed local browser run or a live Twitch test.
+- **No live Twitch test was run**. The remote offline smoke uses synthetic fixtures and does not prove current ad-blocking effectiveness, layout correctness or compatibility with Twitch's current webpack bundles.
+- `actionlint`, `yamllint` and a YAML parser were unavailable locally. `check.yml` was parsed and executed by GitHub Actions; the release, live-smoke and fork-watch workflows were not executed.
 - GitHub Advanced Security/code scanning was unavailable. This is a focused manual audit, not a formal penetration test or a proof of absence of vulnerabilities.
 
 ## Residual risk
@@ -62,6 +63,7 @@ Out of scope: a malicious Twitch page already executing arbitrary JavaScript in 
 5. **Cleanup is best effort**: recurring timers, fetch/Worker hooks, history hooks and our UI are restored where possible. Workers already created by Twitch keep their injected worker-side fetch logic until page reload. Console helper globals can remain. Reload the page for complete removal.
 6. **Signature-independent HLS alias**: origin + path matching assumes Twitch does not reuse the exact HTTPS origin and pathname for unrelated channels or tokens. A future CDN reuse could associate the wrong stream info. Exact signed URLs remain preferred; the alias only handles rotation.
 7. **Live issue #2 is not proven fixed**: removing the height override and restoring display state addresses relevant code paths, but the reported stream-over-chat layout needs reproduction on real Twitch.
+8. **Temporary Ubuntu runner pin**: browser jobs use `ubuntu-24.04` because Playwright 1.56.1 does not support Ubuntu 26.04. Upgrade Playwright deliberately and re-test before removing the pin; this is a compatibility workaround, not a permanent dependency fix.
 
 ## Remote actions still required
 
@@ -71,7 +73,7 @@ These actions require repository administrator approval and were **not** perform
 2. Protect `v*.*.*` tags. Restrict tag creation and release publication to the reviewed release process. Enable immutable releases where available.
 3. Create the GitHub Actions environment `release`, restrict it to protected tags and require designated reviewer approval before `contents: write`, `id-token: write` and `attestations: write` are used.
 4. Keep default token permissions read-only. Require review for Dependabot and all workflow changes. Preserve full-SHA pinning and `persist-credentials: false`.
-5. Enable secret scanning, dependency review and code scanning/CodeQL where the repository plan allows. Run the real CI with `npm ci --ignore-scripts`, ESLint and Playwright.
+5. Enable secret scanning, dependency review and code scanning/CodeQL where the repository plan allows. Keep the real CI with `npm ci --ignore-scripts`, ESLint and Playwright required for every change; the PR has now run these checks successfully.
 6. Run the offline browser smoke as a release gate. Run live smoke manually as an informational signal, then verify the release checksum and provenance before announcing it.
 
 ## Upstream references reviewed
@@ -120,12 +122,13 @@ Le tableau anglais détaille les preuves associées à chaque correction.
 - **81/81 tests dynamiques réussis** avec `node check.js`, sur les fonctions réelles et le blob worker avec fixtures synthétiques.
 - **12/12 contrôles statiques de sécurité réussis** avec `node tests/security.test.mjs`.
 - `node tests/fork-watch.test.mjs` réussi. Checks de syntaxe Node réussis sur le userscript, les tests et le smoke test.
-- Le sandbox bloque toute commande `npm`, y compris `npm run`. Les scripts de test ont donc été appelés directement avec Node. Aucune installation de paquet n’a été tentée.
-- Lockfile v3 cohérent : dépendances de développement exactes, registry npm et champs d’intégrité présents. Aucun secret privé évident trouvé.
-- **ESLint non exécuté** : dépendances absentes et installation indisponible.
-- **Playwright non exécuté** : package et navigateur absents. Le smoke test a été mis à jour et vérifié syntaxiquement, pas lancé.
-- **Aucun test live Twitch**. Les fixtures synthétiques ne prouvent pas l’efficacité actuelle ni la compatibilité des bundles webpack.
-- `actionlint`, `yamllint` et parseur YAML absents : revue statique et manuelle des workflows, pas un run GitHub Actions réel.
+- Les checks de la [PR #3](https://github.com/0rpi/twitch-adblock-userscript/pull/3) ont réussi après le pin Ubuntu : `test`, `lint`, `version` et `smoke` hors ligne. ESLint et Playwright/Chromium ont donc été exécutés sur GitHub Actions, pas dans le sandbox local.
+- Le premier run smoke distant a échoué à `npx playwright install --with-deps chromium`. L’erreur correspondait à l’incompatibilité documentée de Playwright 1.56.1 avec Ubuntu 26.04, nouvelle cible de `ubuntu-latest`. Les jobs navigateur utilisent maintenant explicitement `ubuntu-24.04` ; le run suivant a réussi.
+- Le sandbox bloque toute commande `npm` locale, y compris `npm run`. Les scripts de test ont donc été appelés directement avec Node. Aucune installation de paquet n’a été tentée.
+- Lockfile v3 cohérent : dépendances de développement exactes, registry npm et champs d’intégrité présents. Aucun secret privé évident trouvé. Le secret scanning GitHub Advanced Security est indisponible car GHAS n’est pas activé sur le repository.
+- ESLint et Playwright étaient indisponibles localement. Leurs checks distants ont réussi, mais ils ne remplacent ni une revue navigateur locale ni un test live Twitch.
+- **Aucun test live Twitch**. Le smoke distant hors ligne utilise des fixtures synthétiques et ne prouve pas l’efficacité actuelle ni la compatibilité des bundles webpack.
+- `actionlint`, `yamllint` et parseur YAML absents localement. `check.yml` a été parsé et exécuté par GitHub Actions ; les workflows release, smoke live et fork-watch n’ont pas été exécutés.
 - GitHub Advanced Security/code scanning indisponible. Audit manuel ciblé, pas un test d’intrusion formel.
 
 ## Risques résiduels
@@ -137,6 +140,7 @@ Le tableau anglais détaille les preuves associées à chaque correction.
 5. **Cleanup best effort** : les workers Twitch déjà créés gardent leur fetch injecté jusqu’au rechargement. Des helpers console peuvent rester. Recharger la page pour une suppression complète.
 6. **Alias HLS origine + chemin** : il suppose que Twitch ne réutilise pas exactement cette paire pour des chaînes ou tokens différents. L’URL signée exacte reste prioritaire.
 7. **Issue #2 non prouvée corrigée** : la suppression du override de hauteur traite un chemin pertinent, mais le stream au-dessus du chat doit être reproduit sur le vrai Twitch.
+8. **Pin Ubuntu temporaire** : les jobs navigateur utilisent `ubuntu-24.04`, car Playwright 1.56.1 ne prend pas en charge Ubuntu 26.04. Mettre à jour Playwright délibérément et retester avant de retirer ce pin ; c’est un contournement de compatibilité, pas une correction permanente des dépendances.
 
 ## Actions distantes requises, non effectuées
 
@@ -144,7 +148,7 @@ Le tableau anglais détaille les preuves associées à chaque correction.
 2. Protéger les tags `v*.*.*`, restreindre leur création et activer les releases immutable si disponibles.
 3. Créer l’environnement Actions `release`, limité aux tags protégés, avec approbation obligatoire avant les permissions d’écriture, OIDC et attestation.
 4. Garder les tokens en lecture par défaut. Revoir Dependabot et les workflows. Conserver les SHA complets et `persist-credentials: false`.
-5. Activer secret scanning, dependency review et code scanning/CodeQL selon le plan. Exécuter la vraie CI avec `npm ci --ignore-scripts`, ESLint et Playwright.
+5. Activer secret scanning, dependency review et code scanning/CodeQL selon le plan. Garder la vraie CI avec `npm ci --ignore-scripts`, ESLint et Playwright obligatoire pour chaque changement ; la PR a maintenant exécuté ces checks avec succès.
 6. Exiger le smoke offline pour publier. Lancer le smoke live comme signal informatif, puis vérifier checksum et provenance avant annonce.
 
 ## Références amont

@@ -16,6 +16,7 @@ Security and robustness patch based on `cf4174d6e935a541d373f4c1bf115591c3ff8912
 - Match Twitch pages over HTTPS only. Auto-update now uses GitHub Releases instead of mutable `raw.githubusercontent.com/.../main`. The `latest` alias remains admin-controlled, as documented in the residual risk.
 - Add `vaftStatus({redact:true})` / `vaftStatusRedacted()` with an explicit field allowlist. The public bug template requires the redacted form and asks reporters to remove tokens and personal data.
 - Pin GitHub Actions by full commit SHA, disable persisted checkout credentials and npm lifecycle scripts in CI, add Dependabot, make offline tests and browser smoke tests release gates, and generate a checksum plus provenance attestation. The release job requires the `release` environment and never intentionally overwrites an existing release.
+- Pin browser CI jobs to `ubuntu-24.04` while using Playwright 1.56.1, because `ubuntu-latest` now provides Ubuntu 26.04, which that Playwright version does not support. The offline smoke check passes after this pin; upgrade Playwright before removing it.
 
 ### Fixed
 
