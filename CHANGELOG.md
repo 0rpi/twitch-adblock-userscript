@@ -10,6 +10,7 @@ Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section a
 
 - Update ESLint from 10.12.0 to 10.17.0 and globals from 17.13.0 to 17.15.0.
 - Update Playwright from 1.56.1 to 1.66.1 and replace the temporary Ubuntu 24.04 workaround with explicit `ubuntu-26.04` runners. Playwright 1.61.0 added Ubuntu 26.04 support; the offline Chromium smoke test covers the new runner in CI.
+- Update actions/checkout from 4.4.0 to 7.0.1 and actions/setup-node from 4.4.0 to 7.2.0 with full-SHA pins. Reviewed Node 24 runner requirements, credential persistence, cache behavior and NODE_AUTH_TOKEN removal; current workflows remain compatible and CI passes.
 
 ## [38.1.0] - 2026-12-21
 
