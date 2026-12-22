@@ -6,6 +6,12 @@ Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section a
 
 ## [Unreleased]
 
+## [38.1.1] - 2026-12-22
+
+### Fixed
+
+- Give every backup usher request a fresh random 32-character hexadecimal `play_session_id` when the page URL contains one, instead of reusing the page's playback session and its ad decision. The parameter is not added when absent. Ported from [ryanbr/TwitchAdSolutions 68.5.140](https://github.com/ryanbr/TwitchAdSolutions/commit/2c75fd5b938154f75a53c96efd96f9828a089d63), with regression coverage for successive backups and URLs without the parameter.
+
 ### Changed
 
 - Update ESLint from 10.12.0 to 10.17.0 and globals from 17.13.0 to 17.15.0.
