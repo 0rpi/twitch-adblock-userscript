@@ -7,7 +7,7 @@
 #     with ::error:: annotations, a step summary table and a screenshot artifact.
 # A red job means "go look" (share-button selector, worker hook, vaftStatus), not
 # "the release is broken". Local equivalent: SMOKE_LIVE=1 npm run smoke.
-# Ubuntu 24.04 is explicit: Playwright 1.56.1 does not support Ubuntu 26.04.
+# Ubuntu 26.04 is explicit: Playwright 1.66.1 supports this runner and Chromium.
 name: smoke-live
 on:
   workflow_dispatch:
@@ -29,14 +29,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   live:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     continue-on-error: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
