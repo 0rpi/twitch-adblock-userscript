@@ -4,6 +4,14 @@ All notable changes to `twitch-adblock.user.js`. Format: [Keep a Changelog](http
 
 Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section as `## [X.Y.Z] - YYYY-MM-DD`, run `npm run test:security`, `npm run lint`, `npm run test:tooling` and `npm run smoke`, then commit and push `vX.Y.Z` through the protected release process. `.github/workflows/release.yml` checks tag = `@version`, repeats the offline gates, refuses an undated/TODO section or an existing release, and publishes this section with a SHA-256 checksum and provenance attestation. Required repository settings are listed in [docs/SECURITY.md](docs/SECURITY.md).
 
+## [Unreleased]
+
+### Changed
+
+- Update ESLint from 10.12.0 to 10.17.0 and globals from 17.13.0 to 17.15.0.
+- Update Playwright from 1.56.1 to 1.66.1 and replace the temporary Ubuntu 24.04 workaround with explicit `ubuntu-26.04` runners. Playwright 1.61.0 added Ubuntu 26.04 support; the offline Chromium smoke test covers the new runner in CI.
+- Update actions/checkout from 4.4.0 to 7.0.1 and actions/setup-node from 4.4.0 to 7.2.0 with full-SHA pins. Reviewed Node 24 runner requirements, credential persistence, cache behavior and NODE_AUTH_TOKEN removal; current workflows remain compatible and CI passes.
+
 ## [38.1.0] - 2026-12-21
 
 Security and robustness patch based on `cf4174d6e935a541d373f4c1bf115591c3ff8912`. See [docs/SECURITY.md](docs/SECURITY.md) for the audit, evidence and residual risk.
