@@ -11,6 +11,12 @@ Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section a
 - Regression tests for the 38.1.0 display-restore hardening (issue #2, "stream displayed above the chat" reported on 38.0.0): a hidden standalone ad video gets its prior inline `display` value + priority, mute and play state back when it stops being an ad or the channel is allowlisted, and the `isStandaloneTwitchAdVideo` contract (media-amazon.com hosts only, never the blob: player) is pinned. Mutation-checked against the v38.0.0 source.
 - Extend the issue #2 coverage with an initially `display:none` video, offline player/chat geometry assertions, and `vaftCleanup()` restoration checks for standalone ad videos. These are regression signals, not a substitute for a real-Twitch retest.
 
+## [38.1.1] - 2026-12-22
+
+### Fixed
+
+- Give every backup usher request a fresh random 32-character hexadecimal `play_session_id` when the page URL contains one, instead of reusing the page's playback session and its ad decision. The parameter is not added when absent. Ported from [ryanbr/TwitchAdSolutions 68.5.140](https://github.com/ryanbr/TwitchAdSolutions/commit/2c75fd5b938154f75a53c96efd96f9828a089d63), with regression coverage for successive backups and URLs without the parameter.
+
 ### Changed
 
 - Update ESLint from 10.12.0 to 10.17.0 and globals from 17.13.0 to 17.15.0.

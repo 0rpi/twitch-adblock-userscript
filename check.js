@@ -1721,6 +1721,38 @@ test('worker: mobile_feed with the ad -> next backup (embed, asked as web), no s
     assert.strictEqual(w.banner().isStrippingAdSegments, false);
 });
 
+test('worker: each backup gets a fresh play_session_id, never added when absent', async () => {
+    const pageSession = new URL(USHER).searchParams.get('play_session_id');
+    const twitch = new FakeTwitch();
+    twitch.backupHasAd.mobile_feed = true;
+    twitch.backupHasAd.embed = true;
+    const w = startWorker(twitch);
+    await w.get(USHER);
+    w.streamInfo().LastPlayerReload = 0;
+    twitch.primary = AD;
+    await w.get(urlAfter(MASTER_AVC, 'VIDEO="chunked"'));
+    const backupUshers = twitch.requests.map((url) => new URL(url)).filter((url) =>
+        url.hostname === 'usher.ttvnw.net' && ['sig-mobile_feed', 'sig-embed', 'sig-popout'].includes(url.searchParams.get('sig')));
+    assert.strictEqual(backupUshers.length, 3, 'mobile_feed, embed and popout each requested a master');
+    const sessions = backupUshers.map((url) => url.searchParams.get('play_session_id'));
+    for (const session of sessions) {
+        assert.match(session, /^[0-9a-f]{32}$/);
+        assert.notStrictEqual(session, pageSession, 'the page playback session is not reused');
+    }
+    assert.strictEqual(new Set(sessions).size, 3, 'each backup gets a distinct session');
+    assert(backupUshers.every((url) => url.searchParams.get('p') === '4815162'), 'other usher parameters are preserved');
+
+    const without = new FakeTwitch();
+    const w2 = startWorker(without);
+    await w2.get(USHER.replace(/&play_session_id=[^&]+/, ''));
+    w2.streamInfo().LastPlayerReload = 0;
+    without.primary = AD;
+    await w2.get(urlAfter(MASTER_AVC, 'VIDEO="chunked"'));
+    const backup = without.requests.map((url) => new URL(url)).find((url) => url.searchParams.get('sig') === 'sig-mobile_feed');
+    assert(backup, 'backup master requested without a page session');
+    assert.strictEqual(backup.searchParams.has('play_session_id'), false, 'no parameter added when the page did not send one');
+});
+
 test('worker: master with RESOLUTION listed first still gets ads replaced', async () => {
     const twitch = new FakeTwitch(resolutionFirst(MASTER_AVC));
     const w = startWorker(twitch);
@@ -2175,7 +2207,7 @@ test('privacy: redacted diagnostics use an explicit allowlist and aggregate watc
     const redact = new Function('normalizeAdMethods', `${extract('redactVaftStatus')}; return redactVaftStatus;`)(normalize);
     const secret = 'private-channel';
     const result = redact({
-        version: '38.1.0', workerCount: 2, backupMode: '360p', autoQuality: 'on',
+        version: VERSION, workerCount: 2, backupMode: '360p', autoQuality: 'on',
         allowlist: [secret], channel: secret, lastUpdate: 1234, backupPlayerType: secret,
         displayAds: { state: 'declined', moduleId: secret, declineReason: secret },
         health: { workerHooked: true, lastWorkerMessageAt: 1234, warnings: [{ code: 'worker-not-hooked', message: secret, url: secret }, { code: 'BAD CODE', message: secret }] },

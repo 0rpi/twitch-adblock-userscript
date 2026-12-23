@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Adblock Userscript
 // @namespace    https://github.com/0rpi/twitch-adblock-userscript
-// @version      38.1.0
+// @version      38.1.1
 // @description  Blocks Twitch video and banner ads (fork of vaft from pixeltris/TwitchAdSolutions), with a per-channel allowlist to support streamers and auto 1440p60/1080p60 quality (toggleable)
 // @author       0rpi, pixeltris, cleanlock, scamorza, Wibias, MisterSheeple, FlaminSarge, InKahootz, Sokoloft, younesaassila, jacob-thompson, glitchybird65, drj101687, saucettv, mikirobles, pwltr, HatterTheMadd, kdjmonaghan, quack79, GODrums
 // @license      MIT
@@ -22,7 +22,7 @@
     // Violentmonkey/Tampermonkey for auto-update. Bump it on every user-visible change.
     // ourTwitchAdSolutionsVersion below is an INTERNAL anti-conflict guard (upstream vaft
     // compat): only bump it if the conflict protocol with other vaft copies changes.
-    const SCRIPT_VERSION = '38.1.0';// Keep equal to @version (vaftStatus() and self-check warnings)
+    const SCRIPT_VERSION = '38.1.1';// Keep equal to @version (vaftStatus() and self-check warnings)
     const ourTwitchAdSolutionsVersion = 24;// Used to prevent conflicts with outdated versions of the scripts
     if (typeof window.twitchAdSolutionsVersion !== 'undefined' && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
         console.log("skipping vaft as there's another script active. ourVersion:" + ourTwitchAdSolutionsVersion + " activeVersion:" + window.twitchAdSolutionsVersion);
@@ -1011,6 +1011,13 @@
                                 const urlInfo = new URL('https://usher.ttvnw.net/api/' + (V2API ? 'v2/' : '') + 'channel/hls/' + streamInfo.ChannelName + '.m3u8' + streamInfo.UsherParams);
                                 urlInfo.searchParams.set('sig', accessToken.data.streamPlaybackAccessToken.signature);
                                 urlInfo.searchParams.set('token', accessToken.data.streamPlaybackAccessToken.value);
+                                // Every backup gets its own playback session instead of reusing the page's session
+                                // and its ad decision. Replace only an existing parameter, never add a new one.
+                                if (urlInfo.searchParams.has('play_session_id')) {
+                                    let backupPlaySession = '';
+                                    for (let c = 0; c < 32; c++) { backupPlaySession += '0123456789abcdef'.charAt(Math.floor(Math.random() * 16)); }
+                                    urlInfo.searchParams.set('play_session_id', backupPlaySession);
+                                }
                                 const encodingsM3u8Response = await realFetch(urlInfo.href);
                                 if (encodingsM3u8Response.status === 200) {
                                     encodingsM3u8 = streamInfo.BackupEncodingsM3U8Cache[playerType] = await encodingsM3u8Response.text();
