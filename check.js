@@ -1197,6 +1197,18 @@ test('issue #2: restore keeps the prior inline display value + priority, mute an
     for (const key of ['vaftAdHidden', 'vaftAdWasMuted', 'vaftAdWasPlaying', 'vaftAdDisplay', 'vaftAdDisplayPriority']) assert.strictEqual(ad.dataset[key], undefined, `${key} cleaned up`);
 });
 
+test('issue #2: restore preserves an initially hidden video (display:none) and its priority', () => {
+    const allowlist = [];
+    const ad = fakeVideoStyled('https://m.media-amazon.com/images/ad.mp4', { display: 'none', priority: 'important', muted: true, paused: true });
+    const page = adVideoPage(allowlist, undefined, [fakeVideoStyled('blob:https://www.twitch.tv/player'), ad]);
+    page.hide();
+    allowlist.push('somestreamer');
+    page.hide();
+    assert.deepStrictEqual([ad.inlineStyle.get('display')?.value, ad.inlineStyle.get('display')?.priority], ['none', 'important'], 'an existing display:none is restored, not erased');
+    assert.deepStrictEqual([ad.muted, ad.paused], [true, true], 'an initially muted, paused video stays muted and paused');
+    assert.strictEqual(ad.dataset.vaftAdHidden, undefined, 'marker cleaned up');
+});
+
 test('issue #2: a hidden ad video is restored when it stops being an ad, not only on allowlist', () => {
     const ad = fakeVideoStyled('https://m.media-amazon.com/images/ad.mp4', { display: 'block', priority: 'important' });
     const page = adVideoPage([], undefined, [fakeVideoStyled('blob:https://www.twitch.tv/player'), ad]);

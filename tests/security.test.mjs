@@ -189,6 +189,9 @@ test('browser smoke coverage includes the new security and cleanup behavior', ()
         'native fetch is not exposed globally',
         'redacted status omits channel, allowlist, timestamps and per-channel history',
         'vaftCleanup restores fetch, Worker, UI and the anti-conflict mutex',
+        'layout fixture: vaft does not override lower-third player geometry or chat placement',
+        'vaftCleanup restores standalone ad video display, priority and mute state',
+        'vaftCleanup leaves player/chat geometry unchanged',
     ]) assert(smoke.includes(fragment), fragment);
 });
 
