@@ -1116,17 +1116,39 @@ function fakeVideo(src) {
     };
     return video;
 }
-function adVideoPage(allowlist, href = 'https://www.twitch.tv/somestreamer') {
+// A <video> fake whose inline style keeps value + priority per property, like a real CSSStyleDeclaration.
+// getAttribute follows currentSrc, so a src change reclassifies the video on the next pass.
+function fakeVideoStyled(src, { display = null, priority = '', muted = false, paused = false } = {}) {
+    const video = fakeVideo(src);
+    video.muted = muted;
+    video.paused = paused;
+    video.getAttribute = () => video.currentSrc;
+    const props = new Map();
+    if (display !== null) props.set('display', { value: display, priority });
+    video.style = {
+        setProperty: (name, value, prio = '') => { props.set(name, { value: String(value), priority: prio }); },
+        removeProperty: (name) => { props.delete(name); },
+        getPropertyValue: (name) => props.get(name)?.value || '',
+        getPropertyPriority: (name) => props.get(name)?.priority || '',
+    };
+    video.inlineStyle = props;
+    return video;
+}
+const AD_VIDEO_NAMES = ['isChannelAllowlisted', 'parseChannelPage', 'allowlistChannelOfPage', 'isStandaloneTwitchAdVideo', 'restoreStandaloneTwitchVideoAd', 'hideStandaloneTwitchVideoAds'];
+// extract() throws on an absent name: 38.0.0 had no restoreStandaloneTwitchVideoAd (the restore was inline
+// in hideStandaloneTwitchVideoAds). The issue-#2 tests below must also run against that old source.
+const extractIfPresent = (name) => new RegExp(`^[ \\t]*((?:async[ \\t]+)?function[ \\t]+${name}[ \\t]*\\(|(?:const|let)[ \\t]+${name}[ \\t]*=)`, 'm').test(coreSrc) ? extract(name) : '';
+function adVideoPage(allowlist, href = 'https://www.twitch.tv/somestreamer', videos) {
     const u = new URL(href);
-    const videos = [fakeVideo('blob:https://www.twitch.tv/player'), fakeVideo('https://m.media-amazon.com/images/ad.mp4')];
+    videos = videos || [fakeVideo('blob:https://www.twitch.tv/player'), fakeVideo('https://m.media-amazon.com/images/ad.mp4')];
     const document = { location: { href }, getElementsByTagName: () => videos };
     const hide = new Function('document', 'location', 'allowlist', `'use strict';
         const AllowlistedChannels = allowlist;
         const playerForMonitoringBuffering = null;
-        ${['isChannelAllowlisted', 'parseChannelPage', 'allowlistChannelOfPage', 'isStandaloneTwitchAdVideo', 'restoreStandaloneTwitchVideoAd', 'hideStandaloneTwitchVideoAds'].map((name) => extract(name)).join('\n')}
+        ${AD_VIDEO_NAMES.map(extractIfPresent).join('\n')}
         return hideStandaloneTwitchVideoAds;
     `)(document, { hostname: u.hostname, pathname: u.pathname, search: u.search }, allowlist);
-    return { hide, player: videos[0], ad: videos[1] };
+    return { hide, player: videos[0], ad: videos[1], videos };
 }
 
 test('standalone media-amazon ad videos: hidden + muted, but left to play on allowlisted channels', () => {
@@ -1159,6 +1181,53 @@ test('standalone media-amazon ad videos: hidden + muted, but left to play on all
     pausedAllowlist.push('somestreamer');
     paused.hide();
     assert.deepStrictEqual([paused.ad.display, paused.ad.muted, paused.ad.paused], [null, false, true]);
+});
+
+test('issue #2: restore keeps the prior inline display value + priority, mute and play state', () => {
+    const allowlist = [];
+    const ad = fakeVideoStyled('https://m.media-amazon.com/images/ad.mp4', { display: 'block', priority: 'important' });
+    const page = adVideoPage(allowlist, undefined, [fakeVideoStyled('blob:https://www.twitch.tv/player'), ad]);
+    page.hide();
+    assert.deepStrictEqual([ad.inlineStyle.get('display')?.value, ad.inlineStyle.get('display')?.priority, ad.muted, ad.paused], ['none', 'important', true, true], 'hidden + muted + paused');
+    assert.deepStrictEqual([ad.dataset.vaftAdDisplay, ad.dataset.vaftAdDisplayPriority, ad.dataset.vaftAdWasPlaying], ['block', 'important', '1'], 'prior state saved (38.1.0; 38.0.0 saved none of it)');
+    allowlist.push('somestreamer');
+    page.hide();
+    assert.deepStrictEqual([ad.inlineStyle.get('display')?.value, ad.inlineStyle.get('display')?.priority], ['block', 'important'], 'prior inline display value + priority restored, not just removed');
+    assert.deepStrictEqual([ad.muted, ad.paused], [false, false], 'mute and playback restored');
+    for (const key of ['vaftAdHidden', 'vaftAdWasMuted', 'vaftAdWasPlaying', 'vaftAdDisplay', 'vaftAdDisplayPriority']) assert.strictEqual(ad.dataset[key], undefined, `${key} cleaned up`);
+});
+
+test('issue #2: a hidden ad video is restored when it stops being an ad, not only on allowlist', () => {
+    const ad = fakeVideoStyled('https://m.media-amazon.com/images/ad.mp4', { display: 'block', priority: 'important' });
+    const page = adVideoPage([], undefined, [fakeVideoStyled('blob:https://www.twitch.tv/player'), ad]);
+    page.hide();
+    assert.strictEqual(ad.inlineStyle.get('display')?.value, 'none', 'hidden while the src is an ad');
+    ad.currentSrc = 'blob:https://www.twitch.tv/player';// Twitch reuses the element for the stream
+    page.hide();
+    assert.deepStrictEqual([ad.inlineStyle.get('display')?.value, ad.inlineStyle.get('display')?.priority], ['block', 'important'], 'restored once the src stopped being an ad');
+    assert.strictEqual(ad.paused, false, 'playback resumed');
+    assert.strictEqual(ad.dataset.vaftAdHidden, undefined, 'marker cleaned up');
+});
+
+test('issue #2: isStandaloneTwitchAdVideo flags only media-amazon.com hosts, never the blob: player', () => {
+    const document = { location: { href: 'https://www.twitch.tv/somestreamer' } };
+    const isAd = new Function('document', `'use strict'; ${extract('isStandaloneTwitchAdVideo')} return isStandaloneTwitchAdVideo;`)(document);
+    const cases = [
+        ['blob:https://www.twitch.tv/player', false],// the main player (MSE) is never an ad video
+        ['', false],
+        ['not a url', false],// resolves against the page: still not media-amazon.com
+        ['https://media-amazon.com/images/ad.mp4', true],
+        ['https://m.media-amazon.com/images/ad.mp4', true],
+        ['https://MEDIA-AMAZON.COM/images/ad.mp4', true],
+        ['https://media-amazon.com.evil.example/ad.mp4', false],// lookalike suffix
+        ['https://evilmedia-amazon.com/ad.mp4', false],// lookalike prefix
+        ['https://www.twitch.tv/videos/123', false],
+    ];
+    for (const [videoSrc, expected] of cases) {
+        const video = { currentSrc: videoSrc, getAttribute: () => videoSrc };
+        assert.strictEqual(isAd(video), expected, videoSrc || '(empty src)');
+    }
+    assert.strictEqual(isAd(null), false, 'null video');
 });
 
 test('self-check verdict and native hidden check', () => {
@@ -1290,7 +1359,9 @@ test('UI CSS: Twitch ad label/countdown and display ad banner hidden, except on 
     // A browser without :has() drops a whole rule that lists it: :has() stays alone in its rule.
     for (const rule of rules) assert(!rule.selectors.some((x) => x.includes(':has(')) || rule.selectors.length === 1, rule.selectors.join(','));
     assert(twitchAdUi.includes('html:not([data-vaft-allow]) div:has(> [data-a-target="video-ad-label"])'));
-    // Lower-third display ads shrink the player: its full height is put back (not on allowlisted channels).
+    // 38.0.0 forced the squeezed lower-third player back to height:100%!important (issue #2: broken layout
+    // that persisted after the script stopped). 38.1.0 removed the override: the decline at the source is
+    // the only countermeasure, and no rule may touch the player's geometry.
     assert(!rules.some((r) => r.selectors.some((selector) => selector.includes('video-player--stream-display-ad_lower-third'))), 'no global player-height override');
     // The display ad wrapper only: never the player container it sits in.
     assert(twitchAdUi.includes('html:not([data-vaft-allow]) [data-test-selector="sda-wrapper"]'));
