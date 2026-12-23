@@ -9,6 +9,7 @@ Release: bump `@version` (and `SCRIPT_VERSION`, same value), date this section a
 ### Added
 
 - Regression tests for the 38.1.0 display-restore hardening (issue #2, "stream displayed above the chat" reported on 38.0.0): a hidden standalone ad video gets its prior inline `display` value + priority, mute and play state back when it stops being an ad or the channel is allowlisted, and the `isStandaloneTwitchAdVideo` contract (media-amazon.com hosts only, never the blob: player) is pinned. Mutation-checked against the v38.0.0 source.
+- Extend the issue #2 coverage with an initially `display:none` video, offline player/chat geometry assertions, and `vaftCleanup()` restoration checks for standalone ad videos. These are regression signals, not a substitute for a real-Twitch retest.
 
 ### Changed
 
