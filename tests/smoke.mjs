@@ -192,15 +192,25 @@ postMessage({ key: 'SmokeReady', value: {
 
 const STUB_HTML = `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>vaft smoke stub</title></head>
+<head><meta charset="utf-8"><title>vaft smoke stub</title>
+<style>
+  html,body{margin:0}
+  #root{display:flex;align-items:flex-start}
+  #smoke-player-column{flex:none;width:640px;height:360px}
+  .video-player{width:640px;height:360px}
+  /* Twitch squeezeback fixture: vaft must not force this back to 100%. */
+  .video-player--stream-display-ad_lower-third{height:180px}
+  #smoke-chat{flex:none;width:320px;height:360px}
+</style></head>
 <body>
 <div id="root">
-  <div class="video-player"><video muted playsinline></video></div>
-  <div class="channel-info-content">
+  <div id="smoke-player-column"><div class="video-player video-player--stream-display-ad_lower-third"><video muted playsinline></video></div></div>
+  <div id="smoke-chat">chat</div>
+</div>
+<div class="channel-info-content">
     <div class="channel-header"><div data-target="channel-header-right" id="stub-header"><div><button type="button" data-a-target="follow-button">Follow</button></div><div><button type="button" data-a-target="subscribe-button">Subscribe</button></div></div></div>
     <div class="metadata-layout__secondary-button-spacing"><button type="button" data-a-target="share-button">Share</button></div>
   </div>
-</div>
 <script type="text/plain" id="fake-twitch-worker">${FAKE_TWITCH_WORKER}</script>
 <script>
   window.__smoke = { workerErrors: [] };
@@ -370,6 +380,17 @@ async function waitFor(page, fn, arg, timeout = 5000) {
     }
 }
 
+async function layoutGeometry(page) {
+    return page.evaluate(() => {
+        const rect = (selector) => {
+            const r = document.querySelector(selector).getBoundingClientRect();
+            return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+        };
+        return { player: rect('.video-player'), chat: rect('#smoke-chat') };
+    });
+}
+const sameLayout = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 async function runLocal(browser, us) {
     console.log(`local smoke: ${SCRIPT_NAME} @version ${us.version} on fake ${STUB_URL} (offline)`);
     if (!check('@match covers the stub page (www.twitch.tv)', us.matches(STUB_URL), `@match ${JSON.stringify(us.meta.match || [])}`)) return;
@@ -405,6 +426,12 @@ async function runLocal(browser, us) {
         collectBrowserEvents(page, sink);
         try {
             await page.goto(STUB_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+
+            const initialLayout = await layoutGeometry(page);
+            check('layout fixture: vaft does not override lower-third player geometry or chat placement',
+                initialLayout.player.height === 180 && initialLayout.chat.width === 320
+                    && initialLayout.player.x + initialLayout.player.width <= initialLayout.chat.x + 1,
+                JSON.stringify(initialLayout));
 
             const basics = await page.evaluate(() => {
                 let status = null;
@@ -506,6 +533,7 @@ async function runBackupOnly(page) {
 // Ad cycle through the real vaft worker injection: backup feed swap, ad end, Source
 // mode propagated to the worker, segment stripping when no backup is available.
 async function runWorkerFlow(page, state, hasUi) {
+    const layoutBeforeAds = await layoutGeometry(page);
     const ready = await page.evaluate(() => window.__smoke.startWorker().then((v) => ({ v }), (err) => ({ error: String(err) })));
     check('fake Twitch worker starts inside the vaft blob', !ready.error && ready.v?.vaftInjected, ready.error || JSON.stringify(ready.v));
     check('worker fetch is hooked', ready.v?.fetchHooked);
@@ -647,10 +675,38 @@ async function runWorkerFlow(page, state, hasUi) {
     if (hasUi) await runIndicatorAndAllowlist(page);
     if (hasUi) await runSupportedList(page);
 
+    // Two standalone ad videos: one initially visible, one already display:none. currentSrc is
+    // stubbed so the classifier sees media-amazon.com without making a network request.
+    await page.evaluate(() => {
+        for (const [id, display] of [['smoke-ad-visible', 'block'], ['smoke-ad-hidden', 'none']]) {
+            const video = document.createElement('video');
+            video.id = id;
+            Object.defineProperty(video, 'currentSrc', { configurable: true, value: 'https://m.media-amazon.com/images/ad.mp4' });
+            video.style.setProperty('display', display, 'important');
+            document.body.appendChild(video);
+        }
+    });
+    const standaloneHidden = await waitFor(page, () => ['smoke-ad-visible', 'smoke-ad-hidden']
+        .every((id) => document.getElementById(id)?.dataset.vaftAdHidden === '1'), null, 3000);
+    const layoutWithHiddenAds = await layoutGeometry(page);
+    check('standalone ad videos are hidden without changing player/chat geometry',
+        standaloneHidden && sameLayout(layoutBeforeAds, layoutWithHiddenAds), JSON.stringify(layoutWithHiddenAds));
+    const layoutBeforeCleanup = await layoutGeometry(page);
+
     const cleanup = await page.evaluate(() => {
         const wrappedFetch = window.fetch;
         const wrappedWorker = window.Worker;
         const fetchWasWrapped = wrappedFetch?.vaftWrapped === true;
+        const readAd = (id) => {
+            const video = document.getElementById(id);
+            return {
+                display: video.style.getPropertyValue('display'),
+                priority: video.style.getPropertyPriority('display'),
+                muted: video.muted,
+                hidden: video.dataset.vaftAdHidden || null,
+            };
+        };
+        const adsBefore = { visible: readAd('smoke-ad-visible'), hidden: readAd('smoke-ad-hidden') };
         window.vaftCleanup?.();
         return {
             fetchWasWrapped,
@@ -658,9 +714,19 @@ async function runWorkerFlow(page, state, hasUi) {
             workerRestored: window.Worker !== wrappedWorker,
             uiRemoved: !document.querySelector('#vaft-ad-mode') && !document.querySelector('#vaft-panel') && !document.querySelector('#vaft-style'),
             mutexRemoved: typeof window.twitchAdSolutionsVersion === 'undefined',
+            adsBefore,
+            adsAfter: { visible: readAd('smoke-ad-visible'), hidden: readAd('smoke-ad-hidden') },
         };
     });
     check('vaftCleanup restores fetch, Worker, UI and the anti-conflict mutex', cleanup.fetchWasWrapped && cleanup.fetchRestored && cleanup.workerRestored && cleanup.uiRemoved && cleanup.mutexRemoved, JSON.stringify(cleanup));
+    check('vaftCleanup restores standalone ad video display, priority and mute state',
+        cleanup.adsBefore.visible.display === 'none' && cleanup.adsBefore.hidden.display === 'none'
+            && cleanup.adsAfter.visible.display === 'block' && cleanup.adsAfter.visible.priority === 'important' && cleanup.adsAfter.visible.muted === false
+            && cleanup.adsAfter.hidden.display === 'none' && cleanup.adsAfter.hidden.priority === 'important' && cleanup.adsAfter.hidden.muted === false
+            && cleanup.adsAfter.visible.hidden === null && cleanup.adsAfter.hidden.hidden === null,
+        JSON.stringify(cleanup));
+    const layoutAfterCleanup = await layoutGeometry(page);
+    check('vaftCleanup leaves player/chat geometry unchanged', sameLayout(layoutBeforeCleanup, layoutAfterCleanup), JSON.stringify({ before: layoutBeforeCleanup, after: layoutAfterCleanup }));
 }
 
 // Panel list of supported channels: estimate from the ads watched there, × twice removes a channel.
